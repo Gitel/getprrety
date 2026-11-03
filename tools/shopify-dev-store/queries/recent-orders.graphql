@@ -1,0 +1,42 @@
+# The 10 newest orders, with the fields our webhook code reads (server/routes/payments.js and
+# server/services/shopifyConsultations.js). Read-only: run it after a test checkout to see what
+# Shopify stored. The webhook JSON uses different (REST) names for the same data:
+#   legacyResourceId          -> order.id
+#   name                      -> order.name          (e.g. "#1001")
+#   email                     -> order.email
+#   processedAt               -> order.processed_at
+#   totalPriceSet.shopMoney   -> order.total_price + order.currency
+#   customAttributes          -> order.note_attributes (our getpretty_booking id is here)
+#   lineItems.variant.legacyResourceId -> order.line_items[].variant_id
+query RecentOrders {
+  orders(first: 10, sortKey: CREATED_AT, reverse: true) {
+    nodes {
+      id
+      legacyResourceId
+      name
+      email
+      test
+      processedAt
+      displayFinancialStatus
+      totalPriceSet {
+        shopMoney {
+          amount
+          currencyCode
+        }
+      }
+      customAttributes {
+        key
+        value
+      }
+      lineItems(first: 10) {
+        nodes {
+          title
+          quantity
+          variant {
+            legacyResourceId
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,10 @@
+# The sales channels of the store. setup.cjs looks for the "Online Store" one: a product must be
+# published there, otherwise the cart link /cart/<variant>:1 cannot add it to the cart.
+query Publications {
+  publications(first: 20) {
+    nodes {
+      id
+      name
+    }
+  }
+}

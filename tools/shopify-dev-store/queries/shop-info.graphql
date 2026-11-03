@@ -1,0 +1,10 @@
+# Basic store settings. setup.cjs runs this first and stops when the currency is not ILS,
+# because product prices are always saved in the store's own currency.
+query ShopInfo {
+  shop {
+    name
+    myshopifyDomain
+    currencyCode
+    ianaTimezone
+  }
+}

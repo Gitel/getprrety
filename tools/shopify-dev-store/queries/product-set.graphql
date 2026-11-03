@@ -1,0 +1,26 @@
+# Create OR update one product. `identifier: { handle }` makes this an "upsert": when a product
+# with that handle already exists it is updated, otherwise it is created. So running setup.cjs
+# twice never makes duplicates. Variables come from products/*.json (see setup.cjs).
+mutation ProductSet($identifier: ProductSetIdentifiers, $input: ProductSetInput!) {
+  productSet(identifier: $identifier, input: $input, synchronous: true) {
+    product {
+      id
+      handle
+      title
+      variants(first: 5) {
+        nodes {
+          id
+          # The plain number id (e.g. 45941521252564). This is what the app's
+          # SHOPIFY_CONSULTATION_VARIANT_ID holds and what the webhook sends as line_items[].variant_id.
+          legacyResourceId
+          price
+        }
+      }
+    }
+    userErrors {
+      field
+      message
+      code
+    }
+  }
+}

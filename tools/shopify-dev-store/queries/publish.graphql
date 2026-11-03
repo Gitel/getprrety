@@ -1,0 +1,10 @@
+# Make a product visible on one sales channel (setup.cjs passes the Online Store channel).
+# Publishing an already published product changes nothing, so this is safe to repeat.
+mutation Publish($id: ID!, $publicationId: ID!) {
+  publishablePublish(id: $id, input: [{ publicationId: $publicationId }]) {
+    userErrors {
+      field
+      message
+    }
+  }
+}

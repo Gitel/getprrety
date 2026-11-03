@@ -1,0 +1,17 @@
+{
+  "title": "Test cream (normal product)",
+  "handle": "test-normal-product",
+  "vendor": "Lu Skincare Lab",
+  "status": "ACTIVE",
+  "productOptions": [
+    { "name": "Title", "values": [{ "name": "Default Title" }] }
+  ],
+  "variants": [
+    {
+      "optionValues": [{ "optionName": "Title", "name": "Default Title" }],
+      "price": "149.00",
+      "taxable": true,
+      "inventoryItem": { "requiresShipping": true, "tracked": false }
+    }
+  ]
+}
