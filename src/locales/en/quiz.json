@@ -724,7 +724,7 @@
   "shelf": {
     "question": "Now, show us your shelf.",
     "why": "We'll audit every product — ingredient quality, compatibility, duplicates, correct order — and flag anything working against your skin.",
-    "hint": "Optional, up to 9 photos."
+    "hint": "Optional, up to 5 photos."
   },
   "completion": {
     "headline": "{{name}}, your Skin Longevity Plan is ready.",

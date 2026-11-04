@@ -48,6 +48,39 @@ test.describe('signed out (anonymous quiz-first path)', () => {
     await expect(backButton(page, t)).toHaveCount(0);
   });
 
+  // Regression: the shelf question offered 9 slots, but the analysis server rejects more than
+  // 5 shelf photos, so a 6th photo always ended in the fallback plan. The quiz must stop at 5,
+  // and all 5 must reach the analysis request.
+  test('shelf question stops at 5 photos and the analysis request carries all 5', async ({ page, mock, t }) => {
+    // Smallest valid PNG (1x1 px). The app decodes it, so it must be a real image.
+    const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+    // The "upload from gallery" button of the next free shelf slot (only that slot has one).
+    const uploadButton = () => text(page, '🖼');
+    // The remove badge shown on each filled shelf slot.
+    const removeBadges = () => text(page, '✕');
+
+    await openQuizIntro(page, t);
+    await walkQuizToLoading(page, t, {
+      atShelf: async () => {
+        for (let i = 0; i < 5; i++) {
+          // The button clicks a hidden <input type="file">; Playwright answers its file chooser.
+          const chooser = page.waitForEvent('filechooser');
+          await uploadButton().click();
+          await (await chooser).setFiles({ name: `shelf-${i}.png`, mimeType: 'image/png', buffer: PNG });
+          await expect(removeBadges()).toHaveCount(i + 1);
+        }
+        // Five photos fill every slot: there is no 6th slot to add to.
+        await expect(uploadButton()).toHaveCount(0);
+        await text(page, t('quiz:ui.continue')).click();
+      },
+    });
+
+    // The analysis request is sent with exactly 5 shelf images (the server's limit).
+    await expect.poll(() => mock.callsTo('POST', '/api/ai/analyze-skin').length).toBe(1);
+    const { images } = mock.lastCall('POST', '/api/ai/analyze-skin').body;
+    expect(images.filter(image => image.angle === 'shelf')).toHaveLength(5);
+  });
+
   test('full quiz -> Loading -> Profile with fallback banner -> SignUp (Back returns to Profile) -> account created -> onboarding', async ({ page, mock, t }) => {
     await openQuizIntro(page, t);
     await walkQuizToLoading(page, t);

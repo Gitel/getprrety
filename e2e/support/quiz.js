@@ -19,7 +19,9 @@ const text = (page, value) => page.getByText(value, { exact: true });
 // Each step first waits for its own question text, so it never clicks on the previous screen.
 // startCta: the locale key of the button that starts the quiz (QuizIntro by default; a clinic
 // Welcome screen such as ?ref=consultation passes its own, e.g. 'onboarding:welcome.consultation.cta').
-export async function walkQuizToLoading(page, t, { skipHormones = false, startCta = 'quiz:welcome.cta' } = {}) {
+// atShelf: optional async callback that replaces the default "Skip for now" on the shelf-photos
+// question (e.g. to add shelf photos). It must leave the question itself, e.g. by clicking Continue.
+export async function walkQuizToLoading(page, t, { skipHormones = false, startCta = 'quiz:welcome.cta', atShelf } = {}) {
   const q = id => text(page, t(`quiz:${id}.question`, nameVars));
   const opt = (id, value) => text(page, t(`quiz:${id}.options.${value}.label`));
   const cta = key => text(page, t(`quiz:ui.${key}`));
@@ -167,7 +169,8 @@ export async function walkQuizToLoading(page, t, { skipHormones = false, startCt
 
   // shelf photos: optional as well.
   await expect(q('shelf')).toBeVisible();
-  await cta('skipForNow').click();
+  if (atShelf) await atShelf();
+  else await cta('skipForNow').click();
 
   // completion card -> the analysis starts on the Loading screen.
   await expect(text(page, t('quiz:completion.headline', nameVars))).toBeVisible();

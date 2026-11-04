@@ -24,6 +24,12 @@ const PHOTO_ANGLES = [
   { key: 'neck' },
 ];
 
+// How many shelf photos the shelf question accepts. It must match the analysis server, which
+// rejects a request with more than 5 shelf photos (decodeAnalysisImages in
+// server/routes/ai.js). The quiz used to offer 9 slots, so a 6th photo made the whole
+// analysis fail and the user got the generic fallback plan.
+const MAX_SHELF_PHOTOS = 5;
+
 // Skip forward over any question whose showIf(answers) is false (hormones, top_concern, event_date).
 function advance(fromIdx, answers) {
   let i = fromIdx + 1;
@@ -214,8 +220,8 @@ export default function QuizScreen({ navigation, route }) {
   // Hidden file input refs — all created unconditionally (no hooks in loops)
   const photoInputRefs   = { front: useRef(null), left: useRef(null), right: useRef(null), closeup: useRef(null), neck: useRef(null) };
   const photoCaptureRefs = { front: useRef(null), left: useRef(null), right: useRef(null), closeup: useRef(null), neck: useRef(null) };
-  const shelfInputRefs   = Array.from({ length: 9 }, () => useRef(null));
-  const shelfCaptureRefs = Array.from({ length: 9 }, () => useRef(null));
+  const shelfInputRefs   = Array.from({ length: MAX_SHELF_PHOTOS }, () => useRef(null));
+  const shelfCaptureRefs = Array.from({ length: MAX_SHELF_PHOTOS }, () => useRef(null));
 
   useEffect(() => {
     if (q.type === 'multi') setMulti(answers[q.id] || []);
@@ -673,10 +679,10 @@ export default function QuizScreen({ navigation, route }) {
         {q.type === 'shelf' && (
           <>
             <View style={s.shelfGrid}>
-              {Array.from({ length: 9 }).map((_, i) => {
+              {Array.from({ length: MAX_SHELF_PHOTOS }).map((_, i) => {
                 const shelf = answers.shelf_photos || [];
                 const filled = i < shelf.length;
-                const isNext = i === shelf.length && shelf.length < 9;
+                const isNext = i === shelf.length && shelf.length < MAX_SHELF_PHOTOS;
                 if (filled) return (
                   <View key={i} style={[s.shelfSlot, s.shelfSlotFilled]}>
                     <Image source={{ uri: shelf[i] }} style={{ width: '100%', height: '100%', borderRadius: 10 }} resizeMode="cover" />
