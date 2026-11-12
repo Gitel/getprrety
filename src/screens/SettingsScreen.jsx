@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
-  ActivityIndicator, Alert, Linking, Platform, View, Text, Pressable, ScrollView, Switch, StyleSheet,
+  ActivityIndicator, Alert, Linking, View, Text, Pressable, ScrollView, Switch, StyleSheet,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
@@ -10,7 +10,7 @@ import { useApp } from '../context/AppContext';
 import { eraText } from '../lib/eraText';
 import { formatTime, weekdayLetters, weekdayNames } from '../lib/formatting';
 import { logActivity } from '../lib/logActivity';
-import { loadReminderSchedule, requestNotificationPermission, saveReminderSchedule } from '../lib/notifications';
+import { loadReminderSchedule, requestNotificationPermission, saveReminderSchedule, supportsNotifications } from '../lib/notifications';
 import { startRetake } from '../lib/retake';
 import { quizEntryScreen } from '../lib/welcomeVariants';
 
@@ -54,7 +54,8 @@ export default function SettingsScreen({ navigation }) {
     setter(days.includes(i) ? days.filter(d => d !== i) : [...days, i]);
 
   async function enableNotifications() {
-    if (Platform.OS === 'web') {
+    // Capacitor also renders React Native Web: ask the native bridge, not Platform.OS.
+    if (!supportsNotifications()) {
       Alert.alert('Mobile only', 'Ritual reminders are available in the iOS and Android apps.');
       return false;
     }
