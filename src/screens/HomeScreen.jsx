@@ -14,6 +14,8 @@ import { MenuButton } from '../components/SideMenu';
 import { useCatalogueProducts } from '../lib/useCatalogueProducts';
 import { photoUrl } from '../lib/catalogueApi';
 import { routineSteps, defaultRoutineTab, localDay, routineKeyFor, tickedIndices } from '../lib/homeRoutine';
+import { snoozeRoutine } from '../lib/notifications';
+import NotificationNotice from '../components/NotificationNotice';
 
 // The English text homeRoutine.js puts on a routine step when Railway matched no product for it.
 // homeRoutine must stay language-independent (its steps feed routineKeyFor, which names the day's
@@ -25,7 +27,7 @@ const SOURCE_EXTERNALLY_EN = 'Source externally for this step.';
 const FSI = '\u2068';
 const PDI = '\u2069';
 
-export default function HomeScreen({ navigation }) {
+export default function HomeScreen({ navigation, route }) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
   const { analysis, user, unreadMessages, refreshUnreadMessages } = useApp();
@@ -39,10 +41,20 @@ export default function HomeScreen({ navigation }) {
   useEffect(() => { refreshUnreadMessages(); }, []);
 
   // Opens on the routine the user said they do (onboarding), else the next one by time.
-  const [tab,       setTab]      = useState(() => defaultRoutineTab(user?.skincareTiming, hour));
+  const [tab,       setTab]      = useState(() => ['am', 'pm'].includes(route?.params?.period)
+    ? route.params.period : defaultRoutineTab(user?.skincareTiming, hour));
   // Ticked steps as { am0: true, pm2: true, ... }; restored from / saved to the server.
   const [done,      setDone]     = useState({});
-  const [ciOpen,    setCiOpen]   = useState(false);
+  const [ciOpen,    setCiOpen]   = useState(Boolean(route?.params?.checkIn));
+  const [snoozed, setSnoozed] = useState(false);
+  const [snoozing, setSnoozing] = useState(false);
+  const [snoozeError, setSnoozeError] = useState(null);
+  useEffect(() => {
+    if (['am', 'pm'].includes(route?.params?.period)) setTab(route.params.period);
+    if (route?.params?.checkIn) setCiOpen(true);
+    setSnoozed(false);
+    setSnoozeError(null);
+  }, [route?.params?.notificationId, route?.params?.period, route?.params?.checkIn]);
   const [checkedIn, setCheckedIn]= useState(null);
   const [mood,      setMood]     = useState(null);
 
@@ -137,6 +149,14 @@ export default function HomeScreen({ navigation }) {
   return (
     <SafeAreaView style={[s.safe, { backgroundColor: era.bg }]}>
       <ScrollView contentContainerStyle={s.content}>
+        {route?.params?.notificationId && <Pressable disabled={snoozed || snoozing} onPress={async () => {
+          setSnoozing(true);
+          setSnoozeError(null);
+          try { await snoozeRoutine(route.params.notificationId); setSnoozed(true); }
+          catch { setSnoozeError({ title: t('notifications:saveFailedTitle'), body: t('notifications:snoozeFailed') }); }
+          finally { setSnoozing(false); }
+        }}><Text style={s.progressHint}>{t(snoozed ? 'notifications:snoozed' : 'notifications:snooze')}</Text></Pressable>}
+        <NotificationNotice message={snoozeError} />
 
         {/* Greeting row */}
         <View style={s.greetingRow}>

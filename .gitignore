@@ -25,3 +25,11 @@ yarn-debug.log*
 test-results/
 playwright-report/
 .e2e-build/
+
+# Native Firebase setup stays local. Never add APNs/service-account private keys.
+android/app/google-services.json
+ios/App/App/GoogleService-Info.plist
+ios/App/CapApp-SPM/symlinks/
+*.p8
+*service-account*.json
+*ServiceAccount*.json

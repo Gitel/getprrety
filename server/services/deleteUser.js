@@ -15,6 +15,8 @@ const RoutineProgress = require('../models/RoutineProgress');
 const Booking = require('../models/Booking');
 // Sign-in / invite links issued for the user.
 const LoginLink = require('../models/LoginLink');
+const Notification = require('../models/Notification');
+const DeviceToken = require('../models/DeviceToken');
 const { releaseUserBookings } = require('./bookings');
 // Consultations bought directly in Shopify are stored by EMAIL, not userId (see the step below).
 const { deleteForEmail: deleteShopifyOrdersOf } = require('./shopifyConsultations');
@@ -24,7 +26,7 @@ const { deleteForEmail: deleteShopifyOrdersOf } = require('./shopifyConsultation
 // Deliberately NOT here:
 //  - AdminAuditLog: the record that an admin deleted this user (it keeps only the id)
 //  - RateLimitBucket: anonymous counters that expire on their own (TTL index)
-const USER_DATA = { SkinAnalysis, SkinScan, Upload, CheckIn, ProductLog, ActivityLog, Message, RoutineProgress, Booking, LoginLink };
+const USER_DATA = { SkinAnalysis, SkinScan, Upload, CheckIn, ProductLog, ActivityLog, Message, RoutineProgress, Booking, LoginLink, Notification, DeviceToken };
 
 /**
  * @param {string} id               The user's id.

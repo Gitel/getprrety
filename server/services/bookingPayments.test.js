@@ -80,6 +80,14 @@ beforeEach(() => { errorSpy = jest.spyOn(console, 'error').mockImplementation(()
 afterEach(() => errorSpy.mockRestore());
 
 describe('recordPayment', () => {
+  test('push is queued after a successful payment only once, and cannot fail the payment', async () => {
+    const Booking = makeBooking([pending()]);
+    const notify = jest.fn(async () => { throw new Error('push unavailable'); });
+    await expect(recordPayment(ORDER, deps(Booking, { notify }))).resolves.toEqual({ ok: true, result: 'confirmed' });
+    expect(notify).toHaveBeenCalledWith(expect.objectContaining({ status: 'confirmed' }), 'booking_confirmed', ORDER.orderId);
+    await recordPayment(ORDER, deps(Booking, { notify }));
+    expect(notify).toHaveBeenCalledTimes(1);
+  });
   test('bad or unknown id -> booking_not_found', async () => {
     const Booking = makeBooking([]);
     expect(await recordPayment({ ...ORDER, bookingId: 'nope' }, deps(Booking))).toEqual({ ok: true, result: 'booking_not_found' });

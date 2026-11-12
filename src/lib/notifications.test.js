@@ -1,133 +1,101 @@
-// Tests for the translated reminder texts and rescheduleReminders().
-// The Capacitor plugins are replaced with fakes, so nothing native runs.
-import { clearReminderSchedule, rescheduleReminders, saveReminderSchedule } from './notifications';
-import i18n from './i18n';
-
-// `platform` and `preferences` are changed per test. jest only allows mock factories to use
-// variables whose names start with "mock".
-const mockState = { native: true, platform: 'android', prefs: {} };
-
-jest.mock('@capacitor/core', () => ({
-  Capacitor: {
-    isNativePlatform: () => mockState.native,
-    getPlatform: () => mockState.platform,
-  },
-}));
-jest.mock('@capacitor/local-notifications', () => ({
-  LocalNotifications: {
-    checkPermissions: jest.fn(async () => ({ display: 'granted' })),
-    requestPermissions: jest.fn(async () => ({ display: 'granted' })),
-    createChannel: jest.fn(async () => {}),
-    cancel: jest.fn(async () => {}),
-    schedule: jest.fn(async () => {}),
-  },
-}));
-jest.mock('@capacitor/preferences', () => ({
-  Preferences: {
-    get: jest.fn(async ({ key }) => ({ value: mockState.prefs[key] ?? null })),
-    set: jest.fn(async ({ key, value }) => { mockState.prefs[key] = value; }),
-    remove: jest.fn(async ({ key }) => { delete mockState.prefs[key]; }),
-  },
-}));
-
-const { LocalNotifications } = require('@capacitor/local-notifications');
-
-const SETTINGS = {
-  amOn: true, pmOn: false, amTime: '08:00', pmTime: '21:00',
-  amDays: [1, 2], pmDays: [0],
-};
-
-beforeEach(async () => {
+// Server preferences replace local recurrence. Native plugins and HTTP are fakes;
+// these tests never issue real phone notifications or database writes.
+import { loadReminderSchedule, loadNotificationPreferences, saveReminderSchedule,
+  clearLocalReminders, clearReminderSchedule, rescheduleReminders } from './notifications';
+import { api } from './api';
+import { push } from './push';
+import { LocalNotifications } from '@capacitor/local-notifications';
+const mockState = { native: true, prefs: {} };
+jest.mock('@capacitor/core', () => ({ Capacitor: { isNativePlatform: () => mockState.native } }));
+jest.mock('@capacitor/local-notifications', () => ({ LocalNotifications: { cancel: jest.fn() } }));
+jest.mock('@capacitor/preferences', () => ({ Preferences: {
+  get: jest.fn(async ({ key }) => ({ value: mockState.prefs[key] || null })),
+  remove: jest.fn(async ({ key }) => { delete mockState.prefs[key]; }),
+} }));
+jest.mock('./api', () => ({ api: { get: jest.fn(), post: jest.fn(), patch: jest.fn() } }));
+jest.mock('./push', () => ({ push: { permission: jest.fn(), refresh: jest.fn() } }));
+const routine = { amOn: true, pmOn: false, amTime: '08:00', pmTime: '21:00', amDays: [1], pmDays: [1] };
+beforeEach(() => {
   jest.clearAllMocks();
-  mockState.native = true;
-  mockState.platform = 'android';
-  mockState.prefs = {};
-  LocalNotifications.checkPermissions.mockResolvedValue({ display: 'granted' });
-  await i18n.changeLanguage('en');
-});
-afterAll(() => i18n.changeLanguage('en'));
-
-describe('saveReminderSchedule texts', () => {
-  test('English texts and channel are the same as before translation', async () => {
-    await saveReminderSchedule({ ...SETTINGS, pmOn: true });
-    expect(LocalNotifications.createChannel).toHaveBeenCalledWith(expect.objectContaining({
-      name: 'Ritual reminders',
-      description: 'Get Pretty skincare ritual reminders',
-    }));
-    const { notifications } = LocalNotifications.schedule.mock.calls[0][0];
-    const am = notifications.find(n => n.id === 1001);
-    const pm = notifications.find(n => n.id === 2000);
-    expect(am.title).toBe('Morning ritual');
-    expect(am.body).toBe('A gentle reminder for your morning skincare ritual.');
-    expect(pm.title).toBe('Evening ritual');
-    expect(pm.body).toBe('Time to wind down with your evening skincare ritual.');
-  });
-
-  test('texts follow the current language at scheduling time', async () => {
-    await i18n.changeLanguage('he');
-    await saveReminderSchedule(SETTINGS);
-    const { notifications } = LocalNotifications.schedule.mock.calls[0][0];
-    expect(notifications[0].title).toBe(i18n.t('notifications:morningTitle', { lng: 'he' }));
-    expect(notifications[0].title).not.toBe('Morning ritual');
-    expect(LocalNotifications.createChannel.mock.calls[0][0].name).not.toBe('Ritual reminders');
-  });
+  mockState.native = true; mockState.prefs = {};
+  push.permission.mockResolvedValue(true); push.refresh.mockResolvedValue(true);
+  api.get.mockResolvedValue({ prefs: { routine }, configured: true });
+  api.post.mockResolvedValue({ prefs: { routine }, configured: true });
+  api.patch.mockResolvedValue({ prefs: { routine }, configured: true });
+  LocalNotifications.cancel.mockResolvedValue();
 });
 
-describe('rescheduleReminders', () => {
-  test('does nothing on the web', async () => {
-    mockState.native = false;
-    mockState.prefs.ritualReminderSettings = JSON.stringify(SETTINGS);
-    expect(await rescheduleReminders()).toBe(false);
-    expect(LocalNotifications.schedule).not.toHaveBeenCalled();
-  });
-
-  test('does nothing when no reminders are saved', async () => {
-    expect(await rescheduleReminders()).toBe(false);
-    expect(LocalNotifications.schedule).not.toHaveBeenCalled();
-  });
-
-  test('does nothing when both reminders are off', async () => {
-    mockState.prefs.ritualReminderSettings = JSON.stringify({ ...SETTINGS, amOn: false });
-    expect(await rescheduleReminders()).toBe(false);
-    expect(LocalNotifications.schedule).not.toHaveBeenCalled();
-  });
-
-  test('does nothing when notification permission is off', async () => {
-    mockState.prefs.ritualReminderSettings = JSON.stringify(SETTINGS);
-    LocalNotifications.checkPermissions.mockResolvedValue({ display: 'denied' });
-    expect(await rescheduleReminders()).toBe(false);
-    expect(LocalNotifications.schedule).not.toHaveBeenCalled();
-  });
-
-  test('schedules the saved reminders again in the new language', async () => {
-    mockState.prefs.ritualReminderSettings = JSON.stringify(SETTINGS);
-    await i18n.changeLanguage('he');
-    expect(await rescheduleReminders()).toBe(true);
-    const { notifications } = LocalNotifications.schedule.mock.calls[0][0];
-    expect(notifications).toHaveLength(2); // morning on Monday and Tuesday
-    expect(notifications[0].title).toBe(i18n.t('notifications:morningTitle', { lng: 'he' }));
-    expect(notifications[0].title).not.toBe('Morning ritual');
-  });
-
-  test('never throws, even when scheduling fails or the saved data is broken', async () => {
-    mockState.prefs.ritualReminderSettings = JSON.stringify(SETTINGS);
-    LocalNotifications.schedule.mockRejectedValueOnce(new Error('native failure'));
-    await expect(rescheduleReminders()).resolves.toBe(false);
-    mockState.prefs.ritualReminderSettings = '{not json';
-    await expect(rescheduleReminders()).resolves.toBe(false);
-  });
+test('web offers no native reminders and does not request native permissions', async () => {
+  mockState.native = false;
+  expect(await loadReminderSchedule()).toEqual({ granted: false, settings: null, prefs: null });
+  expect(api.get).not.toHaveBeenCalled();
+  expect(push.permission).not.toHaveBeenCalled();
+});
+test('saved settings load from the account, not an installation-specific schedule', async () => {
+  expect(await loadReminderSchedule()).toEqual({ granted: true, settings: routine, prefs: { routine } });
+});
+test('legacy times/days migrate only if the account is unconfigured, then all old IDs are cancelled', async () => {
+  api.get.mockResolvedValue({ configured: false, prefs: { routine: {} } });
+  mockState.prefs.ritualReminderSettings = JSON.stringify(routine);
+  await loadNotificationPreferences();
+  expect(api.post).toHaveBeenCalledWith('/api/notifications/migrate', { routine });
+  const notifications = LocalNotifications.cancel.mock.calls[0][0].notifications;
+  expect(notifications).toHaveLength(14);
+  expect(notifications).toContainEqual({ id: 2006 });
+  expect(mockState.prefs.ritualReminderSettings).toBeUndefined();
+});
+test('a second phone cannot overwrite already-configured account settings', async () => {
+  mockState.prefs.ritualReminderSettings = JSON.stringify({ ...routine, amTime: '11:00' });
+  await loadNotificationPreferences();
+  expect(api.post).not.toHaveBeenCalled();
+  expect(LocalNotifications.cancel).toHaveBeenCalledTimes(1);
+});
+test('a failed migration preserves legacy settings and does not cancel the alarms', async () => {
+  api.get.mockResolvedValue({ configured: false });
+  api.post.mockRejectedValue(new Error('offline'));
+  mockState.prefs.ritualReminderSettings = JSON.stringify(routine);
+  await expect(loadNotificationPreferences()).rejects.toThrow('offline');
+  expect(LocalNotifications.cancel).not.toHaveBeenCalled();
+  expect(mockState.prefs.ritualReminderSettings).toBeTruthy();
+});
+test('failed cancellation keeps migration data for recovery', async () => {
+  mockState.prefs.ritualReminderSettings = JSON.stringify(routine);
+  LocalNotifications.cancel.mockRejectedValueOnce(new Error('plugin'));
+  await expect(loadNotificationPreferences()).rejects.toThrow('plugin');
+  expect(mockState.prefs.ritualReminderSettings).toBeTruthy();
+});
+test('saving preferences also registers a just-enabled phone and never schedules local recurrence', async () => {
+  await saveReminderSchedule(routine, { messages: false });
+  expect(api.patch).toHaveBeenCalledWith('/api/notifications/prefs', { routine, messages: false });
+  expect(push.refresh).toHaveBeenCalledTimes(1);
+});
+test('permission or registration failure cannot show a false save success', async () => {
+  push.permission.mockResolvedValueOnce(false);
+  await expect(saveReminderSchedule(routine)).rejects.toThrow('permission_required');
+  expect(api.patch).not.toHaveBeenCalled();
+  push.refresh.mockResolvedValueOnce(false);
+  await expect(saveReminderSchedule(routine)).rejects.toThrow('registration_failed');
+});
+test('logout clears legacy settings and language refresh remains best-effort', async () => {
+  mockState.prefs.ritualReminderSettings = '{}';
+  await clearLocalReminders({ forget: true });
+  expect(mockState.prefs.ritualReminderSettings).toBeUndefined();
+  push.refresh.mockRejectedValueOnce(new Error('offline'));
+  await expect(rescheduleReminders()).resolves.toBe(false);
 });
 
 describe('account deletion reminder cleanup', () => {
   beforeEach(() => {
-    mockState.prefs.ritualReminderSettings = JSON.stringify(SETTINGS);
+    mockState.prefs.ritualReminderSettings = JSON.stringify(routine);
     mockState.prefs.ritualReminderNotificationIds = '[1001,2002]';
   });
-  test('cancels saved native reminders and removes both preference keys', async () => {
+  test('cancels all legacy AM/PM reminder IDs and removes both preference keys', async () => {
     await clearReminderSchedule();
-    expect(LocalNotifications.cancel).toHaveBeenCalledWith({ notifications: [{ id: 1001 }, { id: 2002 }] });
+    const notifications = LocalNotifications.cancel.mock.calls[0][0].notifications;
+    expect(notifications).toHaveLength(14);
+    expect(notifications).toContainEqual({ id: 1001 });
+    expect(notifications).toContainEqual({ id: 2002 });
     expect(mockState.prefs).toEqual({});
-    expect(await rescheduleReminders()).toBe(false);
   });
   test('clears browser preferences without calling native cancellation', async () => {
     mockState.native = false;

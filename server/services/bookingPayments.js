@@ -8,6 +8,7 @@ const User = require('../models/User');
 const realCalendar = require('./calendar');
 const bookings = require('./bookings');
 const { isDuplicateStartsAt } = require('./duplicateKey');
+const { bookingEvent } = require('./notifications/events');
 
 const CLAIM_MS = 60 * 1000;   // a calendar claim older than this may be taken over (writer crashed)
 const SYNC_BATCH = 50;        // most rows one sweep tries, so a backlog cannot stall the server
@@ -32,7 +33,7 @@ const paidBlock = (d, { orderId, amount, currency }) => ({
 // Called for every verified "order paid" webhook. Safe to call many times for the same order.
 // Every state change is ONE findOneAndUpdate filtered on the status we just read, so when two
 // deliveries race only one of them matches; the loser re-reads and sees the winner's result.
-async function recordPayment({ bookingId, orderId, amount, currency } = {}, deps) {
+async function recordPaymentState({ bookingId, orderId, amount, currency } = {}, deps) {
   const d = withDefaults(deps);
   if (!isObjectId(bookingId)) return { ok: true, result: 'booking_not_found' };
   const order = { orderId: String(orderId), amount, currency };
@@ -156,6 +157,21 @@ async function recordPayment({ bookingId, orderId, amount, currency } = {}, deps
 
 // After a confirmation: the same user's other holds and any other user's hold on the same start
 // are released (the paid booking wins the slot; the other customer sees "time ran out").
+// Notify only after the idempotent payment state machine has settled. Retried
+// Shopify deliveries that return already_recorded never enqueue another event.
+async function recordPayment(input, deps) {
+  const result = await recordPaymentState(input, deps);
+  if (result.ok && ['confirmed', 'needs_attention'].includes(result.result)) {
+    try {
+      const d = withDefaults(deps);
+      const row = await d.Booking.findById(input.bookingId).lean();
+      if (row) await (deps?.notify || bookingEvent)(row,
+        result.result === 'confirmed' ? 'booking_confirmed' : 'booking_payment_issue', input.orderId);
+    } catch { /* payment has already succeeded; notification failure cannot undo it */ }
+  }
+  return result;
+}
+
 async function expireOtherHolds(d, b) {
   try {
     await d.Booking.updateMany(

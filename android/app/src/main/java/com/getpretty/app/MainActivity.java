@@ -1,4 +1,4 @@
-package com.getprrety.app;
+package com.getpretty.app;
 
 import com.getcapacitor.BridgeActivity;
 

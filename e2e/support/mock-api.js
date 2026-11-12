@@ -49,6 +49,10 @@ function srStepNames(analysis, tab) {
 // Fresh mutable state for one test. Tests can override any field with mock.set({...}).
 function defaultState() {
   return {
+    notificationPrefs: { messages: true, appointments: true, results: true, encouragement: true, checkins: true, reassessment: true,
+      routine: { amOn: false, pmOn: false, amTime: '08:00', pmTime: '21:00', amDays: [0,1,2,3,4,5,6], pmDays: [0,1,2,3,4,5,6] },
+      quietHours: { enabled: true, start: '22:00', end: '07:00' } },
+    notificationConfigured: true,
     analysis: fx.ANALYSIS,                          // null -> GET /api/analysis/latest answers 404
     messages: fx.MESSAGES.map(m => ({ ...m })),     // POST /api/messages appends to this copy
     unread: 1,                                      // number the messages badge shows
@@ -178,6 +182,27 @@ export function createMock({ appOrigin }) {
         return json(route, 201, { token: fx.TOKEN, user: state.user, isNew: true });
       }
       return json(route, 400, { error: 'This link is no longer valid.', code: 'link_invalid' });
+    }
+    if (path.startsWith('/api/notifications/')) {
+      if (deny()) return undefined;
+      const response = () => ({ prefs: state.notificationPrefs, configured: state.notificationConfigured });
+      if (key === 'GET /api/notifications/prefs') return json(route, 200, response());
+      if (key === 'PATCH /api/notifications/prefs' || key === 'POST /api/notifications/migrate') {
+        if (body.quietHours && (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(body.quietHours.start)
+          || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(body.quietHours.end)
+          || body.quietHours.enabled && body.quietHours.start === body.quietHours.end)) {
+          return json(route, 400, { code: 'invalid_preferences' });
+        }
+        if (key.startsWith('PATCH') || !state.notificationConfigured) {
+          state.notificationPrefs = { ...state.notificationPrefs, ...body,
+            routine: { ...state.notificationPrefs.routine, ...body.routine },
+            quietHours: { ...state.notificationPrefs.quietHours, ...body.quietHours } };
+          state.notificationConfigured = true;
+        }
+        return json(route, 200, response());
+      }
+      if (key === 'POST /api/notifications/devices' || key.startsWith('DELETE /api/notifications/devices/')) return json(route, 200, { ok: true });
+      if (key === 'POST /api/notifications/snooze') return json(route, 200, { ok: true, sendAt: '2026-09-29T09:15:00Z' });
     }
     if (key === 'GET /api/auth/me' || key === 'GET /api/profile') {
       return deny() || json(route, 200, { user: state.user });

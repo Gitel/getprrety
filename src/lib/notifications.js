@@ -1,110 +1,63 @@
 import { Capacitor } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { Preferences } from '@capacitor/preferences';
-import i18n from './i18n';
+import { api } from './api';
+import { push } from './push';
 
 const SETTINGS_KEY = 'ritualReminderSettings';
 const IDS_KEY = 'ritualReminderNotificationIds';
-const CHANNEL_ID = 'ritual-reminders';
-
 export const supportsNotifications = () => Capacitor.isNativePlatform();
+export const getNotificationPermission = () => push.permission();
+export const requestNotificationPermission = () => push.permission(true);
 
-// The channel name/description are the texts Android shows in its notification settings. They are
-// read with i18n.t HERE (inside the function, never at module level) so they use the language that
-// is active when the reminders are scheduled. Calling createChannel again with the same id updates
-// the name and description of the existing channel.
-async function ensureChannel() {
-  if (Capacitor.getPlatform() !== 'android') return;
-  await LocalNotifications.createChannel({
-    id: CHANNEL_ID,
-    name: i18n.t('notifications:channelName'),
-    description: i18n.t('notifications:channelDescription'),
-    importance: 3,
-    visibility: 1,
-    sound: 'default',
-  });
+export async function clearLocalReminders({ forget = false } = {}) {
+  if (!supportsNotifications()) return;
+  // Known legacy IDs also cover corrupt/missing saved ID lists. Only GetPretty's
+  // old AM/PM schedules are cancelled; this cannot cancel another app's alerts.
+  const ids = [1000, 2000].flatMap(base => Array.from({ length: 7 }, (_, day) => ({ id: base + day })));
+  await LocalNotifications.cancel({ notifications: ids });
+  await Preferences.remove({ key: IDS_KEY });
+  if (forget) await Preferences.remove({ key: SETTINGS_KEY });
 }
 
-export async function getNotificationPermission() {
-  if (!supportsNotifications()) return false;
-  const permission = await LocalNotifications.checkPermissions();
-  return permission.display === 'granted';
-}
-
-export async function requestNotificationPermission() {
-  if (!supportsNotifications()) return false;
-  const current = await LocalNotifications.checkPermissions();
-  if (current.display === 'granted') return true;
-  const requested = await LocalNotifications.requestPermissions();
-  return requested.display === 'granted';
+export async function loadNotificationPreferences() {
+  let saved = await api.get('/api/notifications/prefs');
+  if (!supportsNotifications()) return saved;
+  const { value } = await Preferences.get({ key: SETTINGS_KEY });
+  if (value) {
+    // Keep legacy settings until both server migration AND cancellation succeed.
+    // A failed network/plugin call can be safely retried next time.
+    if (!saved.configured) saved = await api.post('/api/notifications/migrate', { routine: JSON.parse(value) });
+    await clearLocalReminders({ forget: true });
+  }
+  return saved;
 }
 
 export async function loadReminderSchedule() {
-  const [{ value }, granted] = await Promise.all([
-    Preferences.get({ key: SETTINGS_KEY }),
-    getNotificationPermission().catch(() => false),
-  ]);
-  return { granted, settings: value ? JSON.parse(value) : null };
+  if (!supportsNotifications()) return { granted: false, settings: null, prefs: null };
+  const [saved, granted] = await Promise.all([loadNotificationPreferences(), getNotificationPermission()]);
+  return { granted, settings: saved.prefs.routine, prefs: saved.prefs };
 }
 
-export async function saveReminderSchedule(settings) {
-  if (!supportsNotifications()) {
-    throw new Error('Ritual reminders are available in the iOS and Android apps.');
-  }
-  if (!await getNotificationPermission()) {
-    throw new Error('Notification permission is not enabled.');
-  }
-
-  await ensureChannel();
-  const { value: rawIds } = await Preferences.get({ key: IDS_KEY });
-  const oldIds = JSON.parse(rawIds || '[]');
-  if (oldIds.length) {
-    await LocalNotifications.cancel({ notifications: oldIds.map(id => ({ id })) }).catch(() => {});
-  }
-
-  const notifications = [];
-  // Notification titles/bodies are translated now, at scheduling time, in the current language
-  // (the OS shows exactly this text later; it cannot be translated when it fires).
-  const schedules = [
-    { enabled: settings.amOn, time: settings.amTime, days: settings.amDays, idBase: 1000, title: i18n.t('notifications:morningTitle'), body: i18n.t('notifications:morningBody') },
-    { enabled: settings.pmOn, time: settings.pmTime, days: settings.pmDays, idBase: 2000, title: i18n.t('notifications:eveningTitle'), body: i18n.t('notifications:eveningBody') },
-  ];
-
-  for (const reminder of schedules) {
-    if (!reminder.enabled) continue;
-    const [hour, minute] = reminder.time.split(':').map(Number);
-    if (!Number.isInteger(hour) || hour < 0 || hour > 23 || !Number.isInteger(minute) || minute < 0 || minute > 59) {
-      throw new Error('A reminder time is invalid.');
-    }
-    for (const day of reminder.days) {
-      if (!Number.isInteger(day) || day < 0 || day > 6) continue;
-      notifications.push({
-        id: reminder.idBase + day,
-        title: reminder.title,
-        body: reminder.body,
-        channelId: Capacitor.getPlatform() === 'android' ? CHANNEL_ID : undefined,
-        schedule: { on: { weekday: day + 1, hour, minute }, repeats: true },
-      });
-    }
-  }
-
-  if (notifications.length) await LocalNotifications.schedule({ notifications });
-  const ids = notifications.map(notification => notification.id);
-  await Promise.all([
-    Preferences.set({ key: SETTINGS_KEY, value: JSON.stringify(settings) }),
-    Preferences.set({ key: IDS_KEY, value: JSON.stringify(ids) }),
-  ]);
-  return ids.length;
+export async function saveReminderSchedule(settings, controls = {}) {
+  if (!supportsNotifications()) throw new Error('native_only');
+  if (!await getNotificationPermission()) throw new Error('permission_required');
+  const saved = await api.patch('/api/notifications/prefs', { ...controls, routine: settings });
+  await clearLocalReminders({ forget: true });
+  // Permission may have been enabled here moments ago: register immediately.
+  if (!await push.refresh()) throw new Error('registration_failed');
+  return saved.prefs;
 }
 
-// Account deletion must also remove reminders on this installation. Even if the OS
-// cancellation fails, forget saved settings so a later language change cannot recreate them.
+// Account deletion must also remove legacy local reminders on this installation.
+// Unlike clearLocalReminders(), the saved settings are forgotten EVEN IF the OS
+// cancellation fails (and on the web): otherwise the next account to sign in on this
+// phone would have the deleted user's old times migrated into it by
+// loadNotificationPreferences(). A cancellation failure is still thrown so the
+// delete screen can tell the user that local cleanup did not fully succeed.
 export async function clearReminderSchedule() {
   try {
-    if (!supportsNotifications()) return;
-    const { value } = await Preferences.get({ key: IDS_KEY });
-    const ids = JSON.parse(value || '[]');
-    if (ids.length) await LocalNotifications.cancel({ notifications: ids.map(id => ({ id })) });
+    await clearLocalReminders();
   } finally {
     await Promise.all([
       Preferences.remove({ key: SETTINGS_KEY }),
@@ -113,20 +66,9 @@ export async function clearReminderSchedule() {
   }
 }
 
-// Schedules the saved reminders again so their texts follow the CURRENT language. The language
-// switch in the side menu calls this after changing the language (already-scheduled notifications
-// keep the text they were created with, so they must be replaced).
-// Does nothing (returns false) on the web, when no reminders are saved or switched on, or when
-// notification permission is off. It never throws: a failure must not break a language switch.
-// Returns true when the reminders were scheduled again.
+// Language switches update metadata; text is now rendered by the server at send time.
 export async function rescheduleReminders() {
-  try {
-    if (!supportsNotifications()) return false;
-    const { granted, settings } = await loadReminderSchedule();
-    if (!granted || !settings || !(settings.amOn || settings.pmOn)) return false;
-    await saveReminderSchedule(settings);
-    return true;
-  } catch {
-    return false;
-  }
+  try { return supportsNotifications() ? await push.refresh() : false; }
+  catch { return false; }
 }
+export const snoozeRoutine = notificationId => api.post('/api/notifications/snooze', { notificationId });

@@ -37,6 +37,7 @@ const bookings = require('../services/bookings');
 const loginLinks = require('../services/loginLinks');
 const consultations = require('../services/shopifyConsultations');
 const LoginLink = require('../models/LoginLink');
+const { planEvent } = require('../services/notifications/events');
 
 // Result banners after a redirect. The URL carries only a short code (?notice=...),
 // never free text, so a crafted link cannot make the dashboard display arbitrary words.
@@ -158,6 +159,7 @@ router.use(express.urlencoded({ extended: false, limit: '1mb' }));
 // AI settings pages (prompts, limits, history, test run) live in their own router.
 router.use('/ai', require('./adminAi'));
 router.use('/api-keys', require('./adminApiKeys'));
+router.use('/notifications', require('./adminNotifications'));
 
 function adminGoogleClientId() {
   return process.env.ADMIN_GOOGLE_CLIENT_ID
@@ -346,6 +348,8 @@ router.post('/customer/:id/edit/:section', requireAdmin, requireCsrf, async (req
     }
     if (result.changed.length) {
       await logAdminAction(req, result.action, { userId: result.userId, analysisId: id, fields: result.changed });
+      // Opening/saving an unchanged editor must never keep nudging the customer.
+      await planEvent(result.userId, id, require('crypto').randomUUID());
     }
     const notice = result.changed.length ? 'analysis_saved' : 'analysis_unchanged';
     // #section scrolls the admin back to the editor they just used.

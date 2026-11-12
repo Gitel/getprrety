@@ -1052,6 +1052,15 @@ describe('cancelBooking', () => {
     return { world, deps: world.deps, booking: world.store[0] };
   }
 
+  test('a notification outage does not fail cancellation; retry does not re-notify', async () => {
+    const { deps, booking } = cancelWorld();
+    deps.notify = jest.fn(async () => { throw new Error('push unavailable'); });
+    expect((await cancelBooking(String(booking._id), 'admin@example.test', deps)).ok).toBe(true);
+    expect(deps.notify).toHaveBeenCalledWith(expect.objectContaining({ status: 'cancelled' }), 'booking_cancelled');
+    await cancelBooking(String(booking._id), 'admin@example.test', deps);
+    expect(deps.notify).toHaveBeenCalledTimes(1);
+  });
+
   test('deletes the calendar event FIRST, then marks the booking cancelled', async () => {
     const { world, deps, booking } = cancelWorld({ calendarId: 'old-cal@group.calendar.google.com' }); // L8: the stored snapshot is used
     let statusWhenCalendarWasCalled = null;

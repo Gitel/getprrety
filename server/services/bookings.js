@@ -12,6 +12,7 @@ const realSlots = require('./slots');
 // Consultations bought directly in the Shopify store (listMine shows them).
 const realConsultations = require('./shopifyConsultations');
 const { isDuplicateStartsAt } = require('./duplicateKey');
+const { bookingEvent } = require('./notifications/events');
 
 // Log-safe text of a calendar error: only Google's reason and the HTTP status, e.g.
 // "(Google: notFound, status 404)". Logs must never get the error object, request or user data, or the key.
@@ -463,7 +464,7 @@ async function listForUser(userId, deps) {
 // Cancel: the calendar event is deleted FIRST. If that fails the booking stays confirmed and
 // the admin can simply retry (deleting an event twice is harmless). A booking still waiting for
 // payment has no event, so it is only marked cancelled.
-async function cancelBooking(id, adminEmail, deps) {
+async function cancelBookingState(id, adminEmail, deps) {
   const d = withDefaults(deps);
   // Plain 24-hex check: mongoose's isValid would also accept any 12-character string.
   if (!/^[a-f\d]{24}$/i.test(String(id))) return { ok: false, code: 'not_found' };
@@ -511,6 +512,15 @@ async function cancelBooking(id, adminEmail, deps) {
     return { ok: false, code: 'already_cancelled' };
   }
   return { ok: true, booking: { ...booking, ...changes } };
+}
+
+async function cancelBooking(id, adminEmail, deps) {
+  const result = await cancelBookingState(id, adminEmail, deps);
+  if (result.ok) {
+    try { await (deps?.notify || bookingEvent)(result.booking, 'booking_cancelled'); }
+    catch { /* cancellation success is independent of notification infrastructure */ }
+  }
+  return result;
 }
 
 // Admin "Mark handled" on a Needs attention row: records who dealt with it and when, so the row

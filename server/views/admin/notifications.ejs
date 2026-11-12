@@ -1,0 +1,53 @@
+<%- include('_head', { title: 'Notifications' }) %>
+<%- include('_nav', { active: 'notifications' }) %>
+<main>
+  <h1>Phone notifications</h1>
+  <p><%= provider.description %>. Both the server configuration and the switch below must be enabled.</p>
+  <% if (saved) { %><p role="status">Notification settings saved.</p><% } %>
+  <% if (testQueued) { %><p role="status">Test queued. Quiet hours and user preferences still apply.</p><% } %>
+  <div class="card">
+    <form method="post" action="/admin/notifications/settings">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <label><input type="checkbox" name="enabled" <%= config.enabled ? 'checked' : '' %>> Enable phone notifications</label>
+      <p>Individual notification types</p>
+      <% types.forEach(function(type) { %>
+        <p><label><input type="checkbox" name="type_<%= type %>" <%= config.types[type] !== false ? 'checked' : '' %>> <%= type %></label></p>
+      <% }) %>
+      <button type="submit">Save notification settings</button>
+    </form>
+  </div>
+  <% if (filter.userId) { %>
+    <h2>Selected user</h2>
+    <p><a href="/admin/users/<%= filter.userId %>">Open account</a></p>
+    <ul><% devices.forEach(function(device) { %>
+      <li><%= device.platform %>: <%= device.active ? 'active' : 'inactive' %>;
+        <%= device.timeZone %>; last seen <%= new Date(device.lastSeenAt).toISOString() %></li>
+    <% }) %></ul>
+    <% if (!devices.length) { %><p>No registered phones.</p><% } %>
+    <% if (prefs) { %><pre><%= JSON.stringify(prefs, null, 2) %></pre><% } %>
+    <form method="post" action="/admin/notifications/test/<%= filter.userId %>">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <button type="submit">Queue test notification</button>
+    </form>
+  <% } %>
+  <h2>Delivery history</h2>
+  <p>At most 200 newest rows. "Sent" means the push provider accepted at least one phone request; it does not prove that the user saw it.</p>
+  <form method="get" action="/admin/notifications">
+    <label>User ID <input name="userId" value="<%= filter.userId || '' %>" maxlength="24"></label>
+    <label>Type <select name="type"><option value="">All</option><% types.forEach(function(type) { %>
+      <option <%= filter.type === type ? 'selected' : '' %>><%= type %></option><% }) %></select></label>
+    <label>Status <select name="status"><option value="">All</option><% ['queued','sending','sent','skipped','failed'].forEach(function(status) { %>
+      <option <%= filter.status === status ? 'selected' : '' %>><%= status %></option><% }) %></select></label>
+    <button type="submit">Filter</button>
+  </form>
+  <div style="overflow-x:auto">
+    <table><thead><tr><th>Created (UTC)</th><th>User</th><th>Type</th><th>Status</th><th>Reason</th><th>Attempts</th><th>Phones</th></tr></thead>
+    <tbody><% rows.forEach(function(row) { %><tr>
+      <td><%= new Date(row.createdAt).toISOString() %></td>
+      <td><a href="/admin/notifications?userId=<%= row.userId %>"><%= row.userId %></a></td>
+      <td><%= row.type %></td><td><%= row.status %></td><td><%= row.reason || '' %></td><td><%= row.attempts %></td>
+      <td><%= (row.results || []).map(function(result) { return result.code + (result.ok ? ' (accepted)' : ''); }).join(', ') %></td>
+    </tr><% }) %></tbody></table>
+  </div>
+</main>
+<%- include('_foot') %>
