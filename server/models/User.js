@@ -1,4 +1,21 @@
 const mongoose = require('mongoose');
+const { DEFAULTS } = require('../services/notifications/policy');
+
+const routineSchema = new mongoose.Schema({
+  amOn: { type: Boolean, default: false }, pmOn: { type: Boolean, default: false },
+  amTime: { type: String, default: '08:00' }, pmTime: { type: String, default: '21:00' },
+  amDays: { type: [Number], default: () => [...DEFAULTS.routine.amDays] },
+  pmDays: { type: [Number], default: () => [...DEFAULTS.routine.pmDays] },
+}, { _id: false });
+const notificationPrefsSchema = new mongoose.Schema({
+  messages: { type: Boolean, default: true }, appointments: { type: Boolean, default: true },
+  results: { type: Boolean, default: true }, encouragement: { type: Boolean, default: true },
+  checkins: { type: Boolean, default: true }, reassessment: { type: Boolean, default: true },
+  routine: { type: routineSchema, default: () => ({}) },
+  quietHours: { type: new mongoose.Schema({ enabled: { type: Boolean, default: true },
+    start: { type: String, default: '22:00' }, end: { type: String, default: '07:00' } }, { _id: false }),
+  default: () => ({}) },
+}, { _id: false });
 
 const userSchema = new mongoose.Schema({
   firstName:      { type: String, trim: true },
@@ -26,6 +43,9 @@ const userSchema = new mongoose.Schema({
   lat:            { type: Number, default: null },
   lng:            { type: Number, default: null },
   timezone:       { type: String, trim: true, default: null },
+  // Absent on older accounts: read defaults without a migration/backfill script.
+  notificationPrefs: { type: notificationPrefsSchema, default: undefined },
+  notificationPrefsUpdatedAt: { type: Date, default: null },
 }, { timestamps: true });
 
 // Unique across accounts that actually have a Google id, and no others. This cannot be a

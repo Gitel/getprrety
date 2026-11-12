@@ -151,7 +151,7 @@ describe('matchAppointments', () => {
     expect(calendar.findAttendeeEvents).toHaveBeenCalledWith({
       email: 'ada@x.co', timeMin: Order.rows[0].paidAt, timeMax: new Date(Order.rows[0].paidAt.getTime() + 60 * DAY),
     });
-    expect(Order.rows[0].appointment).toEqual({ eventId: 'e1', ...at(3), matchedAt: NOW });
+    expect(Order.rows[0].appointment).toEqual({ eventId: 'e1', ...at(3), matchedAt: NOW, scheduledAt: NOW });
     expect(Order.rows[0].lastCheckedAt).toEqual(NOW);
   });
 
@@ -159,6 +159,18 @@ describe('matchAppointments', () => {
     const Order = makeOrderModel([row('1')]);
     await svc.matchAppointments({ Order, calendar: calendarWith(), now: () => NOW });
     expect(Order.rows[0]).toMatchObject({ appointment: null, lastCheckedAt: NOW });
+  });
+  test('rechecking the same slot preserves scheduling time and does not repeat its notification', async () => {
+    const Order = makeOrderModel([row('1')]);
+    const calendar = calendarWith({ 'ada@x.co': [{ eventId: 'e1', ...at(3) }] });
+    const notify = jest.fn(async () => { throw new Error('push offline'); });
+    const first = await svc.matchAppointments({ Order, calendar, notify, now: () => NOW });
+    expect(first.failed).toBe(0);
+    const later = new Date(+NOW + 60000);
+    await svc.matchAppointments({ Order, calendar, notify, now: () => later });
+    expect(Order.rows[0].appointment.scheduledAt).toEqual(NOW);
+    expect(Order.rows[0].appointment.matchedAt).toEqual(later);
+    expect(notify).toHaveBeenCalledTimes(1);
   });
 
   test('a future match is re-checked: rescheduled -> new time, cancelled (gone) -> unmatched', async () => {
