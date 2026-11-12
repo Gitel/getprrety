@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, View, Text, Pressable, StyleSheet, Switch } from 'react-native';
+import { ActivityIndicator, Alert, View, Text, Pressable, ScrollView, StyleSheet, Switch } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { C } from '../constants';
 import { useApp } from '../context/AppContext';
 import { formatTime, weekdayLetters, weekdayNames } from '../lib/formatting';
 import { loadReminderSchedule, requestNotificationPermission, saveReminderSchedule, supportsNotifications } from '../lib/notifications';
+import NotificationControls from '../components/NotificationControls';
 
 function nudgeTime(time, dir) {
   const [h, m] = time.split(':').map(Number);
@@ -28,10 +29,16 @@ export default function NotificationSetupScreen({ navigation }) {
   const [amDays,setAmDays]= useState([0,1,2,3,4,5,6]);
   const [pmDays,setPmDays]= useState([0,1,2,3,4,5,6]);
   const [saving, setSaving] = useState(false);
+  const [notificationPrefs, setNotificationPrefs] = useState(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadingReminders, setLoadingReminders] = useState(true);
 
-  useEffect(() => {
-    loadReminderSchedule().then(({ granted: allowed, settings }) => {
+  function loadReminders() {
+    setLoadingReminders(true);
+    setLoadFailed(false);
+    return loadReminderSchedule().then(({ granted: allowed, settings, prefs }) => {
       setGranted(allowed);
+      setNotificationPrefs(prefs);
       if (!settings) return;
       setAmOn(settings.amOn);
       setPmOn(settings.pmOn);
@@ -39,24 +46,27 @@ export default function NotificationSetupScreen({ navigation }) {
       setPmTime(settings.pmTime);
       setAmDays(settings.amDays);
       setPmDays(settings.pmDays);
-    }).catch(() => {});
-  }, []);
+    }).catch(() => { setLoadFailed(true); return false; }).finally(() => setLoadingReminders(false));
+  }
+  useEffect(() => { loadReminders(); }, []);
 
   const toggleDay = (setter, days, i) =>
     setter(days.includes(i) ? days.filter(d => d !== i) : [...days, i]);
 
   async function enableNotifications() {
     if (!supportsNotifications()) {
-      Alert.alert('Mobile only', 'Ritual reminders are available in the iOS and Android apps.');
+      Alert.alert(t('notifications:mobileOnlyTitle'), t('notifications:mobileOnlyBody'));
       return;
     }
-    const allowed = await requestNotificationPermission().catch(() => false);
+    let allowed;
+    try { allowed = await requestNotificationPermission(); }
+    catch { Alert.alert(t('notifications:unavailableTitle'), t('notifications:unavailableBody')); return; }
     setGranted(allowed);
     if (allowed) {
       setAmOn(true);
       setPmOn(true);
     } else {
-      Alert.alert('Notifications are off', 'You can enable notifications for Get Pretty in your device Settings.');
+      Alert.alert(t('notifications:permissionTitle'), t('notifications:permissionBody'));
     }
   }
 
@@ -67,10 +77,11 @@ export default function NotificationSetupScreen({ navigation }) {
     }
     setSaving(true);
     try {
-      await saveReminderSchedule({ amOn, pmOn, amTime, pmTime, amDays, pmDays });
+      await saveReminderSchedule({ amOn, pmOn, amTime, pmTime, amDays, pmDays }, notificationPrefs || {});
       navigation.navigate('Home');
     } catch (err) {
-      Alert.alert('Could not save reminders', err.message);
+      Alert.alert(t('notifications:saveFailedTitle'), t(err?.code === 'invalid_preferences'
+        ? 'notifications:invalidSettings' : 'notifications:saveFailedBody'));
     } finally {
       setSaving(false);
     }
@@ -78,7 +89,7 @@ export default function NotificationSetupScreen({ navigation }) {
 
   return (
     <SafeAreaView style={s.safe}>
-      <View style={s.container}>
+      <ScrollView contentContainerStyle={s.container}>
 
         {navigation.canGoBack() && (
           <Pressable onPress={() => navigation.goBack()} style={s.backBtn} hitSlop={10}>
@@ -91,6 +102,9 @@ export default function NotificationSetupScreen({ navigation }) {
           <Text style={s.title}>{t('onboarding:notifications.title')}</Text>
           <Text style={s.subtitle}>{t('onboarding:notifications.subtitle')}</Text>
         </View>
+        {loadFailed && <Pressable onPress={loadReminders} accessibilityRole="button">
+          <Text style={s.hint}>{t('notifications:loadFailed')}</Text>
+        </Pressable>}
 
         {!granted ? (
           <View style={[s.permCard, { backgroundColor: era?.bg, borderColor: (era?.color || C.accent) + '40' }]}>
@@ -99,11 +113,12 @@ export default function NotificationSetupScreen({ navigation }) {
             <Pressable
               style={[s.permBtn, { backgroundColor: era?.color || C.accent }]}
               onPress={enableNotifications}
+              disabled={loadingReminders}
             >
               <Text style={s.permBtnText}>{t('onboarding:notifications.permBtn')}</Text>
             </Pressable>
           </View>
-        ) : (
+        ) : !loadFailed && (
           <View style={s.pickers}>
             <TimeRow
               label={t('onboarding:notifications.morning')} icon="☀️"
@@ -119,6 +134,7 @@ export default function NotificationSetupScreen({ navigation }) {
               onNudge={dir => setPmTime(prev => nudgeTime(prev, dir))}
               onDayToggle={i => toggleDay(setPmDays, pmDays, i)}
             />
+            <NotificationControls prefs={notificationPrefs} onChange={setNotificationPrefs} />
           </View>
         )}
 
@@ -127,7 +143,7 @@ export default function NotificationSetupScreen({ navigation }) {
         <Pressable
           style={[s.cta, { backgroundColor: granted ? (era?.color || C.accent) : '#2C2C2C' }]}
           onPress={saveAndContinue}
-          disabled={saving}
+          disabled={saving || (granted && (loadFailed || loadingReminders))}
         >
           {saving
             ? <ActivityIndicator color="#FFF" />
@@ -136,7 +152,7 @@ export default function NotificationSetupScreen({ navigation }) {
         {!granted && <Text style={s.hint}>{t('onboarding:notifications.hint')}</Text>}
 
         <View style={{ height: 20 }} />
-      </View>
+      </ScrollView>
 
     </SafeAreaView>
   );

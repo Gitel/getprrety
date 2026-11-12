@@ -11,6 +11,8 @@ import { readSigninToken, redeemSigninLink } from '../lib/signinLink';
 // Language rule (device / account / pending) lives in languageSync.js; this file only calls it.
 import { clearCatalogueCache } from '../lib/catalogueApi';
 import { bootLanguage, retryPendingLanguage, clearPendingOnLogout } from '../lib/languageSync';
+import { push } from '../lib/push';
+import { loadNotificationPreferences, clearLocalReminders, supportsNotifications } from '../lib/notifications';
 
 const AppContext = createContext(null);
 const BOOTSTRAP_TIMEOUT_MS = 8000;
@@ -27,7 +29,10 @@ export function AppProvider({ children }) {
 
   // Re-read the unread count. Best-effort: a failure keeps the last known count.
   function refreshUnreadMessages() {
-    return fetchUnreadCount().then(setUnreadMessages).catch(() => {});
+    const owner = notificationOwner.current;
+    return fetchUnreadCount().then(count => {
+      if (notificationOwner.current === owner) setUnreadMessages(count);
+    }).catch(() => {});
   }
 
   // Sign-in link hand-off to SplashScreen / LinkWelcomeScreen (see the boot effect below).
@@ -98,37 +103,72 @@ export function AppProvider({ children }) {
   // Login returns the user as { id } but /api/auth/me returns the raw document { _id },
   // so the key accepts either; keying on `id` alone would never subscribe after a boot.
   const signedInKey = user ? String(user.id || user._id || user.email) : null;
+  const notificationOwner = useRef(signedInKey);
+  notificationOwner.current = signedInKey;
+  useEffect(() => {
+    if (!signedInKey || !supportsNotifications()) return undefined;
+    let cancelled = false;
+    // Cancel migrated local alarms BEFORE token registration to prevent duplicates.
+    loadNotificationPreferences().then(() => {
+      if (!cancelled && notificationOwner.current === signedInKey) return push.connect(signedInKey);
+      return false;
+    }).catch(() => {}); // permission/setup can be retried in Settings or on resume
+    return () => { cancelled = true; };
+  }, [signedInKey]);
+
+  async function refreshFromNotification() {
+    if (!signedInKey || notificationOwner.current !== signedInKey) return;
+    refreshUnreadMessages();
+    api.get('/api/analysis/latest', { timeoutMs: BOOTSTRAP_TIMEOUT_MS })
+      .then(({ analysis: saved }) => {
+        if (notificationOwner.current === signedInKey) setAnalysis(current => nextAnalysis(current, saved));
+      })
+      .catch(() => {});
+  }
   useEffect(() => {
     if (!signedInKey) return undefined;
     return onAppResume(async () => {
       try {
         const { user: fresh } = await api.get('/api/auth/me', { timeoutMs: BOOTSTRAP_TIMEOUT_MS });
+        if (notificationOwner.current !== signedInKey) return;
         setUser(prev => keepIfEqual(prev, fresh));
         // Retry a language choice that could not be saved earlier. Never changes the UI language.
         retryPendingLanguage();
       } catch (error) {
+        if (notificationOwner.current !== signedInKey) return;
         // Same rule as at boot: a revoked token or a deleted account (an admin can delete
         // accounts) signs the user out. Anything else (offline, timeout) is ignored.
         if (error?.status === 401 || error?.status === 404) await logout();
         return;
       }
       api.get('/api/analysis/latest', { timeoutMs: BOOTSTRAP_TIMEOUT_MS })
-        .then(({ analysis: saved }) => setAnalysis(current => nextAnalysis(current, saved)))
+        .then(({ analysis: saved }) => {
+          if (notificationOwner.current === signedInKey) setAnalysis(current => nextAnalysis(current, saved));
+        })
         .catch(() => {});
       // New clinic messages may have arrived while the app was in the background.
       refreshUnreadMessages();
+      if (supportsNotifications()) loadNotificationPreferences().then(() => {
+        if (notificationOwner.current === signedInKey) return push.connect(signedInKey);
+        return false;
+      }).catch(() => {});
     });
   }, [signedInKey]);
 
   async function logout() {
-    await removeToken();
-    // Drop an unsaved language choice and show the device language (shared-tablet safety).
-    await clearPendingOnLogout();
+    // Stop new resume/registration effects while the old JWT is still available
+    // to deactivate this installation's session on the server.
+    notificationOwner.current = null;
     setUser(null);
     setAnalysis(null);
     setAnswers(null);
-    setAnalysisSaveFailed(false);
     setUnreadMessages(0);
+    await push.disconnect().catch(() => {});
+    await clearLocalReminders({ forget: true }).catch(() => {});
+    await removeToken();
+    // Drop an unsaved language choice and show the device language (shared-tablet safety).
+    await clearPendingOnLogout();
+    setAnalysisSaveFailed(false);
     clearCatalogueCache(); // drop cached catalogue products so the next user starts clean
   }
 
@@ -140,6 +180,7 @@ export function AppProvider({ children }) {
       authReady,
       analysisSaveFailed, setAnalysisSaveFailed,
       unreadMessages, setUnreadMessages, refreshUnreadMessages,
+      refreshFromNotification,
       afterSignin, clearAfterSignin: () => setAfterSignin(null),
       linkWelcome, clearLinkWelcome: () => setLinkWelcome(null),
       linkPending,

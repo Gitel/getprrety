@@ -1,7 +1,7 @@
 // Exercise the real Settings enable button with the runtime combination used on
 // phones: React Native Web reports "web", while Capacitor has a native bridge.
 import SettingsScreen from '../screens/SettingsScreen';
-import { LocalNotifications } from '@capacitor/local-notifications';
+import { FirebaseMessaging } from '@capacitor-firebase/messaging';
 import { Alert } from 'react-native';
 
 const mockState = { native: true };
@@ -32,6 +32,9 @@ jest.mock('@capacitor/core', () => ({
 jest.mock('@capacitor/local-notifications', () => ({
   LocalNotifications: { checkPermissions: jest.fn(), requestPermissions: jest.fn() },
 }));
+jest.mock('@capacitor-firebase/messaging', () => ({
+  FirebaseMessaging: { checkPermissions: jest.fn(), requestPermissions: jest.fn() },
+}));
 jest.mock('@capacitor/preferences', () => ({ Preferences: {} }));
 
 function elements(node) {
@@ -50,20 +53,20 @@ function enable() {
 beforeEach(() => {
   jest.clearAllMocks();
   mockState.native = true;
-  LocalNotifications.checkPermissions.mockResolvedValue({ display: 'prompt' });
-  LocalNotifications.requestPermissions.mockResolvedValue({ display: 'granted' });
+  FirebaseMessaging.checkPermissions.mockResolvedValue({ receive: 'prompt' });
+  FirebaseMessaging.requestPermissions.mockResolvedValue({ receive: 'granted' });
 });
 
 test('a Capacitor phone reaches native permission despite React Native Web', async () => {
   await enable();
-  expect(LocalNotifications.requestPermissions).toHaveBeenCalledTimes(1);
+  expect(FirebaseMessaging.requestPermissions).toHaveBeenCalledTimes(1);
   expect(Alert.alert).not.toHaveBeenCalled();
 });
 
 test('a browser cannot request native notification permission', async () => {
   mockState.native = false;
   await enable();
-  expect(LocalNotifications.checkPermissions).not.toHaveBeenCalled();
-  expect(LocalNotifications.requestPermissions).not.toHaveBeenCalled();
+  expect(FirebaseMessaging.checkPermissions).not.toHaveBeenCalled();
+  expect(FirebaseMessaging.requestPermissions).not.toHaveBeenCalled();
   expect(Alert.alert).toHaveBeenCalledTimes(1);
 });

@@ -13,6 +13,7 @@ import { logActivity } from '../lib/logActivity';
 import { loadReminderSchedule, requestNotificationPermission, saveReminderSchedule, supportsNotifications } from '../lib/notifications';
 import { startRetake } from '../lib/retake';
 import { quizEntryScreen } from '../lib/welcomeVariants';
+import NotificationControls from '../components/NotificationControls';
 
 function nudgeTime(time, dir) {
   const [h, m] = time.split(':').map(Number);
@@ -36,10 +37,16 @@ export default function SettingsScreen({ navigation }) {
   const [pmDays,setPmDays]= useState([0,1,2,3,4,5,6]);
   const [saved,  setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [notificationPrefs, setNotificationPrefs] = useState(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadingReminders, setLoadingReminders] = useState(true);
 
-  useEffect(() => {
-    loadReminderSchedule().then(({ granted: allowed, settings }) => {
+  function loadReminders() {
+    setLoadingReminders(true);
+    setLoadFailed(false);
+    return loadReminderSchedule().then(({ granted: allowed, settings, prefs }) => {
       setGranted(allowed);
+      setNotificationPrefs(prefs);
       if (!settings) return;
       setAmOn(settings.amOn);
       setPmOn(settings.pmOn);
@@ -47,8 +54,9 @@ export default function SettingsScreen({ navigation }) {
       setPmTime(settings.pmTime);
       setAmDays(settings.amDays);
       setPmDays(settings.pmDays);
-    }).catch(() => {});
-  }, []);
+    }).catch(() => { setLoadFailed(true); return false; }).finally(() => setLoadingReminders(false));
+  }
+  useEffect(() => { loadReminders(); }, []);
 
   const toggleDay = (setter, days, i) =>
     setter(days.includes(i) ? days.filter(d => d !== i) : [...days, i]);
@@ -56,12 +64,14 @@ export default function SettingsScreen({ navigation }) {
   async function enableNotifications() {
     // Capacitor also renders React Native Web: ask the native bridge, not Platform.OS.
     if (!supportsNotifications()) {
-      Alert.alert('Mobile only', 'Ritual reminders are available in the iOS and Android apps.');
+      Alert.alert(t('notifications:mobileOnlyTitle'), t('notifications:mobileOnlyBody'));
       return false;
     }
-    const allowed = await requestNotificationPermission().catch(() => false);
+    let allowed;
+    try { allowed = await requestNotificationPermission(); }
+    catch { Alert.alert(t('notifications:unavailableTitle'), t('notifications:unavailableBody')); return false; }
     setGranted(allowed);
-    if (!allowed) Alert.alert('Notifications are off', 'Enable notifications for Get Pretty in your device Settings.');
+    if (!allowed) Alert.alert(t('notifications:permissionTitle'), t('notifications:permissionBody'));
     return allowed;
   }
 
@@ -74,11 +84,12 @@ export default function SettingsScreen({ navigation }) {
   async function save() {
     setSaving(true);
     try {
-      await saveReminderSchedule({ amOn, pmOn, amTime, pmTime, amDays, pmDays });
+      await saveReminderSchedule({ amOn, pmOn, amTime, pmTime, amDays, pmDays }, notificationPrefs || {});
       setSaved(true);
       setTimeout(() => setSaved(false), 2500);
     } catch (err) {
-      Alert.alert('Could not save reminders', err.message);
+      Alert.alert(t('notifications:saveFailedTitle'), t(err?.code === 'invalid_preferences'
+        ? 'notifications:invalidSettings' : 'notifications:saveFailedBody'));
     } finally {
       setSaving(false);
     }
@@ -119,13 +130,16 @@ export default function SettingsScreen({ navigation }) {
 
         {/* Reminders */}
         <Text style={s.section}>{t('settings:remindersTitle')}</Text>
+        {loadFailed && <Pressable onPress={loadReminders} accessibilityRole="button">
+          <Text style={s.reassessDesc}>{t('notifications:loadFailed')}</Text>
+        </Pressable>}
 
         {!granted ? (
-          <Pressable style={s.enableCard} onPress={enableNotifications}>
+          <Pressable style={s.enableCard} onPress={enableNotifications} disabled={loadingReminders}>
             <Text style={s.enableText}>{t('settings:enableText')}</Text>
             <Text style={[s.enableAction, { color: era?.color || C.accent }]}>{t('settings:enableAction')}</Text>
           </Pressable>
-        ) : (
+        ) : !loadFailed && (
           <>
             <TimeRow
               label={t('settings:morning')} icon="☀️"
@@ -141,10 +155,11 @@ export default function SettingsScreen({ navigation }) {
               onNudge={dir => setPmTime(t => nudgeTime(t, dir))}
               onDayToggle={i => toggleDay(setPmDays, pmDays, i)}
             />
+            <NotificationControls prefs={notificationPrefs} onChange={setNotificationPrefs} />
             <Pressable
               style={[s.saveBtn, saved && s.saveBtnDone]}
               onPress={save}
-              disabled={saving}
+              disabled={saving || loadingReminders}
             >
               {saving
                 ? <ActivityIndicator color="#FAF8F5" />
