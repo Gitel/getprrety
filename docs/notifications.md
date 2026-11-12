@@ -4,6 +4,8 @@
 
 Server-driven push replaces local repeating alarms. This requires an installed
 Android/iPhone build, permission and internet; the website does not register for push.
+The app manifest explicitly removes the exact-alarm permission contributed by the
+legacy local-notification plugin, which remains installed for migration cleanup.
 The server generates and dispatches every 60 seconds in the existing single PM2
 process. Event alerts therefore normally queue for at most one sweep before sending.
 Direct Shopify/calendar appointment changes also depend on the existing five-minute
