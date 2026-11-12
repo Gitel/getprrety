@@ -1,5 +1,5 @@
 // Permanently delete a user and everything stored about them (owner decision: hard delete).
-// Used by POST /admin/users/:id/delete. There is no undo.
+// Used by admin deletion and POST /api/auth/delete-account. There is no undo.
 const mongoose = require('mongoose');
 const User = require('../models/User');
 const SkinAnalysis = require('../models/SkinAnalysis');
@@ -28,7 +28,7 @@ const USER_DATA = { SkinAnalysis, SkinScan, Upload, CheckIn, ProductLog, Activit
 
 /**
  * @param {string} id               The user's id.
- * @param {string} confirmEmail     What the admin typed; must equal the account email.
+ * @param {string} confirmEmail     What the caller typed; must equal the account email.
  * @param {object} [deps]           { userModel, dataModels, releaseBookings, deleteShopifyOrders } - injected for tests.
  * @returns {{ ok: true, counts: object } | { ok: false, code: 'user_notfound' | 'delete_confirm_mismatch' }}
  */

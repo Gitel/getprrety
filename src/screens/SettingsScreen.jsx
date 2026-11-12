@@ -166,6 +166,9 @@ export default function SettingsScreen({ navigation }) {
         <Pressable style={s.logoutBtn} onPress={handleLogout}>
           <Text style={s.logoutBtnText}>{t('settings:logout')}</Text>
         </Pressable>
+        <Pressable accessibilityRole="button" style={s.logoutBtn} onPress={() => navigation.navigate('DeleteAccount')}>
+          <Text style={[s.logoutBtnText, s.deleteBtnText]}>{t('settings:deletion.open')}</Text>
+        </Pressable>
 
         <View style={s.footer}>
           <Text style={s.footerLogo}>Get Pretty</Text>
@@ -253,6 +256,7 @@ const s = StyleSheet.create({
   retakeBtnText:{ fontFamily: 'DMSans_400Regular', fontSize: 14, color: '#6B5E57' },
   logoutBtn:    { marginTop: 28, borderWidth: 1.5, borderColor: '#E8DDD8', borderRadius: 13, paddingVertical: 14, alignItems: 'center' },
   logoutBtnText:{ fontFamily: 'DMSans_400Regular', fontSize: 14, color: C.muted },
+  deleteBtnText:{ color: '#A33939' },
   footer:    { marginTop: 40, alignItems: 'center' },
   footerLogo:{ fontFamily: 'CormorantGaramond_500Medium', fontSize: 17, color: '#D4CBC4', letterSpacing: 2 },
   footerSub: { fontFamily: 'DMSans_400Regular', fontSize: 11, color: '#D4CBC4', fontStyle: 'italic', marginTop: 4 },

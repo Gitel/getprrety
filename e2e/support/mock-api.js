@@ -133,6 +133,16 @@ export function createMock({ appOrigin }) {
     };
 
     // --- auth / profile ---
+    if (key === 'POST /api/auth/delete-account') {
+      if (deny()) return undefined;
+      if (body.acknowledged !== true || typeof body.confirmEmail !== 'string')
+        return json(route, 400, { code: 'delete_confirmation_required' });
+      if (body.confirmEmail.trim().toLowerCase() !== state.user.email.toLowerCase())
+        return json(route, 400, { code: 'delete_confirm_mismatch' });
+      state.user = null;
+      state.analysis = null;
+      return json(route, 200, { deleted: true });
+    }
     if (key === 'POST /api/auth/signup') {
       // A brand-new account, shaped like toPublicUser(newUser) in server/routes/auth.js: the
       // email is trimmed + lower-cased, there is no skincareTiming yet and language is null.

@@ -3,7 +3,9 @@ const jwt = require('jsonwebtoken');
 
 // Exercise real HTTP multipart parsing and authentication without connecting to MongoDB.
 jest.mock('../models/Upload', () => ({ create: jest.fn() }));
+jest.mock('../models/User', () => ({ exists: jest.fn(async () => ({ _id: '64b000000000000000000001' })) }));
 const Upload = require('../models/Upload');
+const User = require('../models/User');
 const router = require('./uploads');
 
 const USER_ID = '64b000000000000000000001';
@@ -41,6 +43,7 @@ afterAll(async () => {
 
 beforeEach(() => {
   jest.resetAllMocks();
+  User.exists.mockResolvedValue({ _id: USER_ID });
   Upload.create.mockResolvedValue({ _id: UPLOAD_ID });
 });
 

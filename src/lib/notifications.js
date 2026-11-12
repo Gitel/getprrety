@@ -97,6 +97,22 @@ export async function saveReminderSchedule(settings) {
   return ids.length;
 }
 
+// Account deletion must also remove reminders on this installation. Even if the OS
+// cancellation fails, forget saved settings so a later language change cannot recreate them.
+export async function clearReminderSchedule() {
+  try {
+    if (!supportsNotifications()) return;
+    const { value } = await Preferences.get({ key: IDS_KEY });
+    const ids = JSON.parse(value || '[]');
+    if (ids.length) await LocalNotifications.cancel({ notifications: ids.map(id => ({ id })) });
+  } finally {
+    await Promise.all([
+      Preferences.remove({ key: SETTINGS_KEY }),
+      Preferences.remove({ key: IDS_KEY }),
+    ]);
+  }
+}
+
 // Schedules the saved reminders again so their texts follow the CURRENT language. The language
 // switch in the side menu calls this after changing the language (already-scheduled notifications
 // keep the text they were created with, so they must be replaced).

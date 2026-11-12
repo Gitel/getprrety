@@ -1,6 +1,6 @@
 // Tests for the translated reminder texts and rescheduleReminders().
 // The Capacitor plugins are replaced with fakes, so nothing native runs.
-import { rescheduleReminders, saveReminderSchedule } from './notifications';
+import { clearReminderSchedule, rescheduleReminders, saveReminderSchedule } from './notifications';
 import i18n from './i18n';
 
 // `platform` and `preferences` are changed per test. jest only allows mock factories to use
@@ -26,6 +26,7 @@ jest.mock('@capacitor/preferences', () => ({
   Preferences: {
     get: jest.fn(async ({ key }) => ({ value: mockState.prefs[key] ?? null })),
     set: jest.fn(async ({ key, value }) => { mockState.prefs[key] = value; }),
+    remove: jest.fn(async ({ key }) => { delete mockState.prefs[key]; }),
   },
 }));
 
@@ -114,5 +115,29 @@ describe('rescheduleReminders', () => {
     await expect(rescheduleReminders()).resolves.toBe(false);
     mockState.prefs.ritualReminderSettings = '{not json';
     await expect(rescheduleReminders()).resolves.toBe(false);
+  });
+});
+
+describe('account deletion reminder cleanup', () => {
+  beforeEach(() => {
+    mockState.prefs.ritualReminderSettings = JSON.stringify(SETTINGS);
+    mockState.prefs.ritualReminderNotificationIds = '[1001,2002]';
+  });
+  test('cancels saved native reminders and removes both preference keys', async () => {
+    await clearReminderSchedule();
+    expect(LocalNotifications.cancel).toHaveBeenCalledWith({ notifications: [{ id: 1001 }, { id: 2002 }] });
+    expect(mockState.prefs).toEqual({});
+    expect(await rescheduleReminders()).toBe(false);
+  });
+  test('clears browser preferences without calling native cancellation', async () => {
+    mockState.native = false;
+    await clearReminderSchedule();
+    expect(mockState.prefs).toEqual({});
+    expect(LocalNotifications.cancel).not.toHaveBeenCalled();
+  });
+  test('clears saved preferences but reports an OS cancellation failure', async () => {
+    LocalNotifications.cancel.mockRejectedValueOnce(new Error('native failure'));
+    await expect(clearReminderSchedule()).rejects.toThrow('native failure');
+    expect(mockState.prefs).toEqual({});
   });
 });

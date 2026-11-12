@@ -63,6 +63,34 @@ Capacitor services replace the previous native runtime integrations:
 - Location uses `@capacitor/geolocation`.
 - Ritual reminders use `@capacitor/local-notifications`.
 
+## Account deletion
+
+Customers can open **Settings > Delete account**, type their account email and acknowledge
+permanent deletion. `POST /api/auth/delete-account` requires the existing Bearer session,
+always targets that session's user ID, and reuses the admin deletion service. Its scope
+includes the account, app photos/results/routines/messages/activity, sign-in links and
+local consultation-order/booking records. Existing administrative audit records are retained
+without a fixed expiry. Upcoming booking calendar events are released on a best-effort basis;
+deletion does not issue refunds or delete purchases in the external Shopify store. Service
+failures can leave a partial deletion; the account is deleted last so the operation can be retried.
+External provider copies/retention are not removed or verified by this code.
+
+The public frontend path **`/account-deletion`** opens the same screen without requiring the
+installed app or completing the quiz. Signed-out customers authenticate with their existing
+email/password or Google account, then confirm deletion separately. Google sign-in on this
+page omits signup consent, so it cannot create a new account. Authentication tokens stay in
+device/browser Preferences, never in the URL. After success, this installation's ritual
+reminders/settings and session are cleared; old tokens on other devices are rejected by the
+API because the account no longer exists. Protected requests now make one indexed account
+existence lookup, and fail closed with 503 if the database lookup fails.
+
+Deployment: deploy the API and frontend together, and configure the frontend host to serve
+`index.html` for `/account-deletion` and `/account-deletion/` (SPA fallback). Enter the public
+HTTPS frontend URL with that path into Play Console's account deletion field. No new env key
+or database migration is required. This source change does not publish that URL; verify it
+after deployment, along with real Android sign-in, photo selection and reminder cleanup.
+Review provider/back-up retention and privacy disclosures separately before store submission.
+
 ## City autocomplete data
 
 The API uses a self-hosted [GeoNames](https://www.geonames.org/) dataset for city autocomplete.

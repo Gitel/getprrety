@@ -22,6 +22,7 @@ import QuizIntroScreen from './src/screens/QuizIntroScreen';
 import ShelfPhotosScreen from './src/screens/ShelfPhotosScreen';
 import HomeScreen from './src/screens/HomeScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
+import DeleteAccountScreen from './src/screens/DeleteAccountScreen';
 import ProductCameraScreen from './src/screens/ProductCameraScreen';
 import MessagesScreen from './src/screens/MessagesScreen';
 import BookingScreen from './src/screens/BookingScreen';
@@ -46,6 +47,7 @@ const screens = {
   Notifications: NotificationSetupScreen,
   Home: HomeScreen,
   Settings: SettingsScreen,
+  DeleteAccount: DeleteAccountScreen,
   ProductCamera: ProductCameraScreen,
   Messages: MessagesScreen, // two-way chat with the clinic (opened from Home)
   Booking: BookingScreen, // book a consultation (opened from the side menu)
@@ -75,7 +77,12 @@ class ErrorBoundary extends React.Component {
 // Capacitor renders a web app. This stack preserves the screen contract used by
 // the existing UI without relying on React Native navigation modules.
 function AppNavigator() {
-  const [stack, setStack] = useState([{ name: 'Splash', params: {} }]);
+  // This public path is also the Play Console deletion URL. It bypasses quiz/assessment
+  // routing so people can sign in and delete an account without the installed app.
+  const [stack, setStack] = useState(() => [{
+    name: globalThis.location?.pathname.replace(/\/$/, '') === '/account-deletion' ? 'DeleteAccount' : 'Splash',
+    params: {},
+  }]);
   const current = stack[stack.length - 1];
   const Screen = screens[current.name] || SplashScreen;
 
