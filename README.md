@@ -61,7 +61,14 @@ Capacitor services replace the previous native runtime integrations:
 - Camera and photo-library access use `@capacitor/camera`.
 - Token/reminder preferences use `@capacitor/preferences`.
 - Location uses `@capacitor/geolocation`.
-- Ritual reminders use `@capacitor/local-notifications`.
+- Phone messages and reminders use `@capacitor-firebase/messaging` and the server outbox.
+- `@capacitor/local-notifications` remains only to cancel/migrate legacy device-local alarms.
+
+## Phone notifications
+
+Native app id: `com.getpretty.app`. Notifications start disabled until Firebase and
+the server/admin switches are configured. Existing Firebase projects can be reused;
+register Android and iOS apps with that exact id. See [setup, behavior and verification](docs/notifications.md).
 
 ## City autocomplete data
 
