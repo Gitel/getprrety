@@ -45,6 +45,10 @@ The same time on a repeated DST day is deduplicated; nonexistent DST times are s
 A routine tap offers one 15-minute snooze for that notification. A later snoozed
 notification can itself be snoozed if still relevant and inside the original expiry.
 
+Permission, save and snooze failures appear in accessible inline notices. The app
+uses React Native Web inside Capacitor; its `Alert.alert` implementation displays
+nothing, so notification errors must not depend on that API.
+
 Notification titles/bodies are fixed EN/HE text, rendered at sending time. They do
 not contain names, scores, concerns, product names or message bodies. Hebrew copy
 needs a native-speaker editorial review before public release.

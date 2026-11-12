@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  View, Text, Image, Pressable, ScrollView, Modal, StyleSheet, Alert,
+  View, Text, Image, Pressable, ScrollView, Modal, StyleSheet,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
@@ -15,6 +15,7 @@ import { useCatalogueProducts } from '../lib/useCatalogueProducts';
 import { photoUrl } from '../lib/catalogueApi';
 import { routineSteps, defaultRoutineTab, localDay, routineKeyFor, tickedIndices } from '../lib/homeRoutine';
 import { snoozeRoutine } from '../lib/notifications';
+import NotificationNotice from '../components/NotificationNotice';
 
 // The English text homeRoutine.js puts on a routine step when Railway matched no product for it.
 // homeRoutine must stay language-independent (its steps feed routineKeyFor, which names the day's
@@ -47,10 +48,12 @@ export default function HomeScreen({ navigation, route }) {
   const [ciOpen,    setCiOpen]   = useState(Boolean(route?.params?.checkIn));
   const [snoozed, setSnoozed] = useState(false);
   const [snoozing, setSnoozing] = useState(false);
+  const [snoozeError, setSnoozeError] = useState(null);
   useEffect(() => {
     if (['am', 'pm'].includes(route?.params?.period)) setTab(route.params.period);
     if (route?.params?.checkIn) setCiOpen(true);
     setSnoozed(false);
+    setSnoozeError(null);
   }, [route?.params?.notificationId, route?.params?.period, route?.params?.checkIn]);
   const [checkedIn, setCheckedIn]= useState(null);
   const [mood,      setMood]     = useState(null);
@@ -148,10 +151,12 @@ export default function HomeScreen({ navigation, route }) {
       <ScrollView contentContainerStyle={s.content}>
         {route?.params?.notificationId && <Pressable disabled={snoozed || snoozing} onPress={async () => {
           setSnoozing(true);
+          setSnoozeError(null);
           try { await snoozeRoutine(route.params.notificationId); setSnoozed(true); }
-          catch { Alert.alert(t('notifications:saveFailedTitle'), t('notifications:snoozeFailed')); }
+          catch { setSnoozeError({ title: t('notifications:saveFailedTitle'), body: t('notifications:snoozeFailed') }); }
           finally { setSnoozing(false); }
         }}><Text style={s.progressHint}>{t(snoozed ? 'notifications:snoozed' : 'notifications:snooze')}</Text></Pressable>}
+        <NotificationNotice message={snoozeError} />
 
         {/* Greeting row */}
         <View style={s.greetingRow}>

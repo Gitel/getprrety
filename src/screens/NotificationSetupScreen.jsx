@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, View, Text, Pressable, ScrollView, StyleSheet, Switch } from 'react-native';
+import { ActivityIndicator, View, Text, Pressable, ScrollView, StyleSheet, Switch } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import { C } from '../constants';
@@ -7,6 +7,7 @@ import { useApp } from '../context/AppContext';
 import { formatTime, weekdayLetters, weekdayNames } from '../lib/formatting';
 import { loadReminderSchedule, requestNotificationPermission, saveReminderSchedule, supportsNotifications } from '../lib/notifications';
 import NotificationControls from '../components/NotificationControls';
+import NotificationNotice from '../components/NotificationNotice';
 
 function nudgeTime(time, dir) {
   const [h, m] = time.split(':').map(Number);
@@ -32,6 +33,7 @@ export default function NotificationSetupScreen({ navigation }) {
   const [notificationPrefs, setNotificationPrefs] = useState(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadingReminders, setLoadingReminders] = useState(true);
+  const [notificationError, setNotificationError] = useState(null);
 
   function loadReminders() {
     setLoadingReminders(true);
@@ -54,19 +56,20 @@ export default function NotificationSetupScreen({ navigation }) {
     setter(days.includes(i) ? days.filter(d => d !== i) : [...days, i]);
 
   async function enableNotifications() {
+    setNotificationError(null);
     if (!supportsNotifications()) {
-      Alert.alert(t('notifications:mobileOnlyTitle'), t('notifications:mobileOnlyBody'));
+      setNotificationError({ title: t('notifications:mobileOnlyTitle'), body: t('notifications:mobileOnlyBody') });
       return;
     }
     let allowed;
     try { allowed = await requestNotificationPermission(); }
-    catch { Alert.alert(t('notifications:unavailableTitle'), t('notifications:unavailableBody')); return; }
+    catch { setNotificationError({ title: t('notifications:unavailableTitle'), body: t('notifications:unavailableBody') }); return; }
     setGranted(allowed);
     if (allowed) {
       setAmOn(true);
       setPmOn(true);
     } else {
-      Alert.alert(t('notifications:permissionTitle'), t('notifications:permissionBody'));
+      setNotificationError({ title: t('notifications:permissionTitle'), body: t('notifications:permissionBody') });
     }
   }
 
@@ -76,12 +79,13 @@ export default function NotificationSetupScreen({ navigation }) {
       return;
     }
     setSaving(true);
+    setNotificationError(null);
     try {
       await saveReminderSchedule({ amOn, pmOn, amTime, pmTime, amDays, pmDays }, notificationPrefs || {});
       navigation.navigate('Home');
     } catch (err) {
-      Alert.alert(t('notifications:saveFailedTitle'), t(err?.code === 'invalid_preferences'
-        ? 'notifications:invalidSettings' : 'notifications:saveFailedBody'));
+      setNotificationError({ title: t('notifications:saveFailedTitle'), body: t(err?.code === 'invalid_preferences'
+        ? 'notifications:invalidSettings' : 'notifications:saveFailedBody') });
     } finally {
       setSaving(false);
     }
@@ -137,6 +141,8 @@ export default function NotificationSetupScreen({ navigation }) {
             <NotificationControls prefs={notificationPrefs} onChange={setNotificationPrefs} />
           </View>
         )}
+
+        <NotificationNotice message={notificationError} />
 
         <View style={{ flex: 1 }} />
 

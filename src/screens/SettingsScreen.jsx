@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
-  ActivityIndicator, Alert, Linking, View, Text, Pressable, ScrollView, Switch, StyleSheet,
+  ActivityIndicator, Linking, View, Text, Pressable, ScrollView, Switch, StyleSheet,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
@@ -14,6 +14,7 @@ import { loadReminderSchedule, requestNotificationPermission, saveReminderSchedu
 import { startRetake } from '../lib/retake';
 import { quizEntryScreen } from '../lib/welcomeVariants';
 import NotificationControls from '../components/NotificationControls';
+import NotificationNotice from '../components/NotificationNotice';
 
 function nudgeTime(time, dir) {
   const [h, m] = time.split(':').map(Number);
@@ -40,6 +41,7 @@ export default function SettingsScreen({ navigation }) {
   const [notificationPrefs, setNotificationPrefs] = useState(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadingReminders, setLoadingReminders] = useState(true);
+  const [notificationError, setNotificationError] = useState(null);
 
   function loadReminders() {
     setLoadingReminders(true);
@@ -62,16 +64,17 @@ export default function SettingsScreen({ navigation }) {
     setter(days.includes(i) ? days.filter(d => d !== i) : [...days, i]);
 
   async function enableNotifications() {
+    setNotificationError(null);
     // Capacitor also renders React Native Web: ask the native bridge, not Platform.OS.
     if (!supportsNotifications()) {
-      Alert.alert(t('notifications:mobileOnlyTitle'), t('notifications:mobileOnlyBody'));
+      setNotificationError({ title: t('notifications:mobileOnlyTitle'), body: t('notifications:mobileOnlyBody') });
       return false;
     }
     let allowed;
     try { allowed = await requestNotificationPermission(); }
-    catch { Alert.alert(t('notifications:unavailableTitle'), t('notifications:unavailableBody')); return false; }
+    catch { setNotificationError({ title: t('notifications:unavailableTitle'), body: t('notifications:unavailableBody') }); return false; }
     setGranted(allowed);
-    if (!allowed) Alert.alert(t('notifications:permissionTitle'), t('notifications:permissionBody'));
+    if (!allowed) setNotificationError({ title: t('notifications:permissionTitle'), body: t('notifications:permissionBody') });
     return allowed;
   }
 
@@ -83,13 +86,15 @@ export default function SettingsScreen({ navigation }) {
 
   async function save() {
     setSaving(true);
+    setSaved(false);
+    setNotificationError(null);
     try {
       await saveReminderSchedule({ amOn, pmOn, amTime, pmTime, amDays, pmDays }, notificationPrefs || {});
       setSaved(true);
       setTimeout(() => setSaved(false), 2500);
     } catch (err) {
-      Alert.alert(t('notifications:saveFailedTitle'), t(err?.code === 'invalid_preferences'
-        ? 'notifications:invalidSettings' : 'notifications:saveFailedBody'));
+      setNotificationError({ title: t('notifications:saveFailedTitle'), body: t(err?.code === 'invalid_preferences'
+        ? 'notifications:invalidSettings' : 'notifications:saveFailedBody') });
     } finally {
       setSaving(false);
     }
@@ -130,6 +135,7 @@ export default function SettingsScreen({ navigation }) {
 
         {/* Reminders */}
         <Text style={s.section}>{t('settings:remindersTitle')}</Text>
+        <NotificationNotice message={!granted ? notificationError : null} />
         {loadFailed && <Pressable onPress={loadReminders} accessibilityRole="button">
           <Text style={s.reassessDesc}>{t('notifications:loadFailed')}</Text>
         </Pressable>}
@@ -156,6 +162,7 @@ export default function SettingsScreen({ navigation }) {
               onDayToggle={i => toggleDay(setPmDays, pmDays, i)}
             />
             <NotificationControls prefs={notificationPrefs} onChange={setNotificationPrefs} />
+            <NotificationNotice message={notificationError} />
             <Pressable
               style={[s.saveBtn, saved && s.saveBtnDone]}
               onPress={save}

@@ -2,13 +2,12 @@
 // phones: React Native Web reports "web", while Capacitor has a native bridge.
 import SettingsScreen from '../screens/SettingsScreen';
 import { FirebaseMessaging } from '@capacitor-firebase/messaging';
-import { Alert } from 'react-native';
 
-const mockState = { native: true };
+const mockState = { native: true, updates: [] };
 
 jest.mock('react', () => ({
   ...jest.requireActual('react'),
-  useState: value => [value, jest.fn()],
+  useState: value => [value, update => mockState.updates.push(update)],
   useEffect: jest.fn(), // No mounting or background requests are needed for this button.
 }));
 jest.mock('react-native', () => ({
@@ -53,6 +52,7 @@ function enable() {
 beforeEach(() => {
   jest.clearAllMocks();
   mockState.native = true;
+  mockState.updates = [];
   FirebaseMessaging.checkPermissions.mockResolvedValue({ receive: 'prompt' });
   FirebaseMessaging.requestPermissions.mockResolvedValue({ receive: 'granted' });
 });
@@ -60,7 +60,7 @@ beforeEach(() => {
 test('a Capacitor phone reaches native permission despite React Native Web', async () => {
   await enable();
   expect(FirebaseMessaging.requestPermissions).toHaveBeenCalledTimes(1);
-  expect(Alert.alert).not.toHaveBeenCalled();
+  expect(mockState.updates).not.toContainEqual(expect.objectContaining({ body: expect.any(String) }));
 });
 
 test('a browser cannot request native notification permission', async () => {
@@ -68,5 +68,5 @@ test('a browser cannot request native notification permission', async () => {
   await enable();
   expect(FirebaseMessaging.checkPermissions).not.toHaveBeenCalled();
   expect(FirebaseMessaging.requestPermissions).not.toHaveBeenCalled();
-  expect(Alert.alert).toHaveBeenCalledTimes(1);
+  expect(mockState.updates).toContainEqual({ title: 'notifications:mobileOnlyTitle', body: 'notifications:mobileOnlyBody' });
 });

@@ -59,6 +59,35 @@ for (const lang of ['en', 'he']) {
       expect(mock.callsTo('PATCH', '/api/notifications/prefs')).toHaveLength(0);
     });
 
+    test('denied phone permission shows a visible explanation', async ({ page, t }) => {
+      await page.addInitScript(() => { window.__notificationPermission = 'prompt'; window.__denyNotificationRequest = true; });
+      await openSettings(page, t);
+      await page.getByText(t('settings:enableAction')).click();
+      await expect(page.getByRole('alert')).toContainText(t('notifications:permissionBody'));
+      await expect(page.getByText(t('settings:saveReminders'), { exact: true })).toHaveCount(0);
+    });
+
+    test('invalid quiet hours show the save error and no false saved state', async ({ page, t }) => {
+      await openSettings(page, t);
+      await page.getByLabel(t('notifications:quietStart')).fill('25:00');
+      await page.getByText(t('settings:saveReminders'), { exact: true }).click();
+      await expect(page.getByRole('alert')).toContainText(t('notifications:invalidSettings'));
+      await expect(page.getByText(t('settings:saved'), { exact: true })).toHaveCount(0);
+    });
+
+    test('an expired snooze shows a visible error', async ({ page, mock, t }) => {
+      mock.override('POST', '/api/notifications/snooze', 400, { code: 'notification_unavailable' });
+      await page.goto('/');
+      await expect.poll(() => mock.callsTo('POST', '/api/notifications/devices').length).toBeGreaterThan(0);
+      const registration = mock.callsTo('POST', '/api/notifications/devices')[0].body;
+      await page.evaluate(registration => window.__emitNativeNotification('action', {
+        type: 'routine_pm', nid: 'a'.repeat(24), userId: registration.userId, sessionId: registration.sessionId,
+      }), registration);
+      await page.getByText(t('notifications:snooze'), { exact: true }).click();
+      await expect(page.getByRole('alert')).toContainText(t('notifications:snoozeFailed'));
+      await expect(page.getByText(t('notifications:snoozed'))).toHaveCount(0);
+    });
+
     test('a valid routine tap opens the routine with a working 15-minute snooze', async ({ page, mock, t }) => {
       await page.goto('/');
       await expect.poll(() => mock.callsTo('POST', '/api/notifications/devices').length).toBeGreaterThan(0);

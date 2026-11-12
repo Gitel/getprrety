@@ -166,8 +166,9 @@ test.describe('Settings', () => {
     await expect(page.getByText(t('settings:enableText'))).toBeVisible();
     await expect(page.getByText(t('settings:morning'))).toHaveCount(0);
     await expect(page.getByText(t('settings:saveReminders'))).toHaveCount(0);
-    // Tapping Enable only shows a native alert (not observable on web); the screen is unchanged.
+    // Browser users get an actual inline explanation; RN Web's Alert.alert is a no-op.
     await page.getByText(t('settings:enableAction')).click();
+    await expect(page.getByRole('alert')).toContainText(t('notifications:mobileOnlyBody'));
     await expect(page.getByText(t('settings:enableText'))).toBeVisible();
     await expect(page.getByText(t('settings:saveReminders'))).toHaveCount(0);
     // Settings never talks to /api/profile: reminders are stored on the device only.

@@ -40,7 +40,10 @@ export function nativeNotificationsInit({ permission = 'granted' } = {}) {
       }
       if (plugin === 'FirebaseMessaging') {
         if (method === 'checkPermissions') return { receive: window.__notificationPermission };
-        if (method === 'requestPermissions') { window.__notificationPermission = 'granted'; return { receive: 'granted' }; }
+        if (method === 'requestPermissions') {
+          window.__notificationPermission = window.__denyNotificationRequest ? 'denied' : 'granted';
+          return { receive: window.__notificationPermission };
+        }
         if (method === 'getToken') return { token: 'native-e2e-fake-token-only' };
       }
       return {};
