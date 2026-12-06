@@ -8,6 +8,7 @@ jest.mock('./retry', () => ({ withRetry: fn => fn() }));
 
 import { api } from './api';
 import { persistAnalysis } from './persistAnalysis';
+import { uploadAll } from './uploadImage';
 
 const analysis = {
   era: { id: 'glow_building' },
@@ -40,6 +41,16 @@ test('persists the Bedrock source alongside the analysis', async () => {
 test('persists Anthropic provenance alongside the analysis', async () => {
   await persistAnalysis({ analysis: { ...analysis, source: 'anthropic' }, answers: {} });
   expect(api.post.mock.calls[0][1].source).toBe('anthropic');
+});
+
+test('uploads the original and omits both photo copies from the saved answers', async () => {
+  const front = 'data:image/png;base64,AAAA';
+  await persistAnalysis({ analysis, answers: { front, analysisPhotos: { front: 'data:image/jpeg;base64,BBBB' } } });
+  expect(uploadAll).toHaveBeenLastCalledWith([front]);
+  const answers = api.post.mock.calls[0][1].quizAnswers;
+  expect(answers).toMatchObject({ skinPhotosUploaded: true, skinPhotoCount: 1 });
+  expect(answers).not.toHaveProperty('front');
+  expect(answers).not.toHaveProperty('analysisPhotos');
 });
 
 test('sends null for both when the analysis service returned none', async () => {

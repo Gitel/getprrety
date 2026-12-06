@@ -748,6 +748,8 @@
     "tellUsMore": "ספרו לנו עוד",
     "noWrongAnswers": "אין תשובות שגויות. העור שלכם לא שופט.",
     "photoAdded": "התמונה נוספה ✓",
+    "preparingPhoto": "מכינים את התמונה...",
+    "photoPreparationError": "לא הצלחנו להכין את התמונה. אפשר לצלם שוב או לבחור תמונת JPEG קטנה יותר.",
     "takePhoto": "📷 צלמו תמונה",
     "upload": "🖼 העלו",
     "removeRetake": "הסירו וצלמו שוב",

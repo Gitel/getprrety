@@ -1,4 +1,4 @@
-import { fitWithin, downscaleDataUrl, GEMINI_MAX_EDGE } from './downscaleImage';
+import { fitWithin, downscaleDataUrl, prepareQuizPhoto, GEMINI_MAX_EDGE } from './downscaleImage';
 
 describe('fitWithin', () => {
   test('scales a landscape phone photo down to the max edge, keeping the ratio', () => {
@@ -43,6 +43,14 @@ describe('downscaleDataUrl', () => {
         toDataURL: jest.fn(() => 'data:image/jpeg;base64,SMALL'),
       };
       global.document = { createElement: () => canvas };
+      jest.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test-photo');
+      jest.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+      global.FileReader = class {
+        readAsDataURL(file) {
+          this.result = file;
+          this.onload();
+        }
+      };
       // Decodes "instantly" as a 4032x3024 phone photo, or fails when asked to.
       global.Image = class {
         set src(_value) {
@@ -59,6 +67,8 @@ describe('downscaleDataUrl', () => {
     afterEach(() => {
       delete global.document;
       delete global.Image;
+      delete global.FileReader;
+      jest.restoreAllMocks();
     });
 
     test('draws at the fitted size and encodes JPEG at 85%', async () => {
@@ -71,6 +81,25 @@ describe('downscaleDataUrl', () => {
     test('an undecodable photo is sent as-is', async () => {
       decodeFails = true;
       await expect(downscaleDataUrl('data:image/heic;base64,XYZ')).resolves.toBe('data:image/heic;base64,XYZ');
+    });
+
+    test('shrinks again when the first encodes exceed the quiz byte limit', async () => {
+      const original = 'data:image/png;base64,AAAA';
+      const oversized = 'data:image/jpeg;base64,' + 'A'.repeat(819204);
+      const encoded = 'data:image/jpeg;base64,' + 'A'.repeat(819200);
+      canvas.toDataURL.mockReturnValue(encoded)
+        .mockReturnValueOnce(oversized).mockReturnValueOnce(oversized).mockReturnValueOnce(oversized);
+
+      await expect(prepareQuizPhoto(original)).resolves.toEqual({ original, jpeg: encoded });
+      expect(canvas.ctx.drawImage).toHaveBeenLastCalledWith(expect.anything(), 0, 0, 1024, 768);
+      expect([canvas.width, canvas.height]).toEqual([1, 1]);
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:test-photo');
+    });
+
+    test('rejects a quiz photo when the encoder cannot produce an image within the limit', async () => {
+      canvas.toDataURL.mockReturnValue('data:image/jpeg;base64,' + 'A'.repeat(819204));
+      await expect(prepareQuizPhoto('data:image/png;base64,AAAA')).rejects.toThrow('Could not compress photo');
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:test-photo');
     });
   });
 });

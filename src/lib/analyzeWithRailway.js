@@ -231,10 +231,10 @@ export function mapToAppFormat(analysisResponse, answers) {
 
 // Return one labelled, bounded photo. Rejecting an oversized original handles canvas
 // downscaling failures without sending a request beyond the server's parser limits.
-async function toAnalysisImage(ref, angle) {
+async function toAnalysisImage(ref, angle, prepared) {
   if (!ref || typeof ref !== 'string') return null;
   if (!ref.startsWith('data:')) return null;
-  const small = await downscaleDataUrl(ref);
+  const small = prepared || await downscaleDataUrl(ref);
   const match = small.match(/^data:(image\/(?:jpeg|png));base64,([A-Za-z0-9+/]*={0,2})$/i);
   if (!match) throw new Error('Unsupported analysis image format');
   const [, mediaType, base64] = match;
@@ -248,8 +248,8 @@ async function toAnalysisImage(ref, angle) {
 async function toAnalysisImages(refs) {
   const out = [];
   let totalBytes = 0;
-  for (const [ref, angle] of refs) {
-    const image = await toAnalysisImage(ref, angle);
+  for (const [ref, angle, prepared] of refs) {
+    const image = await toAnalysisImage(ref, angle, prepared);
     if (!image) continue;
     totalBytes += image.bytes;
     if (totalBytes > MAX_TOTAL_IMAGE_BYTES) throw new Error('Analysis photos exceed the request size limit');
@@ -309,9 +309,10 @@ export function buildProductSafetyContext(answers = {}) {
 }
 
 export async function analyzeSkin(answers = {}, language = i18n.language, onProgress) {
+  const prepared = answers.analysisPhotos;
   const photoRefs = [
-    ...SKIN_PHOTO_ANGLES.map(angle => [answers[angle], angle]),
-    ...(answers.shelf_photos || []).map(ref => [ref, 'shelf']),
+    ...SKIN_PHOTO_ANGLES.map(angle => [answers[angle], angle, prepared?.[angle]]),
+    ...(answers.shelf_photos || []).map((ref, index) => [ref, 'shelf', prepared?.shelf_photos?.[index]]),
   ].filter(([ref]) => typeof ref === 'string' && ref.startsWith('data:'));
   if (photoRefs.length > MAX_ANALYSIS_IMAGES) throw new Error('Too many analysis photos');
   const images = await toAnalysisImages(photoRefs);
