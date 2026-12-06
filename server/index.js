@@ -47,7 +47,9 @@ app.use(helmet());
 app.use(cookieParser());
 const configuredOrigins = (process.env.CORS_ORIGINS || '').split(',').map(value => value.trim()).filter(Boolean);
 const developmentOrigins = ['http://localhost:19006', 'http://localhost:8081', 'http://localhost:5173'];
-const allowedOrigins = process.env.NODE_ENV === 'production' ? configuredOrigins : [...configuredOrigins, ...developmentOrigins];
+// Allow the bundled iOS app's exact WebView origin even on older server configurations.
+const allowedOrigins = ['capacitor://localhost', ...configuredOrigins];
+if (process.env.NODE_ENV !== 'production') allowedOrigins.push(...developmentOrigins);
 app.use(cors({
   origin(origin, callback) {
     if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
