@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
-  ActivityIndicator, Alert, Linking, Platform, View, Text, Pressable, ScrollView, Switch, StyleSheet,
+  ActivityIndicator, Linking, View, Text, Pressable, ScrollView, Switch, StyleSheet,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
@@ -10,9 +10,11 @@ import { useApp } from '../context/AppContext';
 import { eraText } from '../lib/eraText';
 import { formatTime, weekdayLetters, weekdayNames } from '../lib/formatting';
 import { logActivity } from '../lib/logActivity';
-import { loadReminderSchedule, requestNotificationPermission, saveReminderSchedule } from '../lib/notifications';
+import { loadReminderSchedule, requestNotificationPermission, saveReminderSchedule, supportsNotifications } from '../lib/notifications';
 import { startRetake } from '../lib/retake';
 import { quizEntryScreen } from '../lib/welcomeVariants';
+import NotificationControls from '../components/NotificationControls';
+import NotificationNotice from '../components/NotificationNotice';
 
 function nudgeTime(time, dir) {
   const [h, m] = time.split(':').map(Number);
@@ -36,10 +38,17 @@ export default function SettingsScreen({ navigation }) {
   const [pmDays,setPmDays]= useState([0,1,2,3,4,5,6]);
   const [saved,  setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [notificationPrefs, setNotificationPrefs] = useState(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadingReminders, setLoadingReminders] = useState(true);
+  const [notificationError, setNotificationError] = useState(null);
 
-  useEffect(() => {
-    loadReminderSchedule().then(({ granted: allowed, settings }) => {
+  function loadReminders() {
+    setLoadingReminders(true);
+    setLoadFailed(false);
+    return loadReminderSchedule().then(({ granted: allowed, settings, prefs }) => {
       setGranted(allowed);
+      setNotificationPrefs(prefs);
       if (!settings) return;
       setAmOn(settings.amOn);
       setPmOn(settings.pmOn);
@@ -47,20 +56,25 @@ export default function SettingsScreen({ navigation }) {
       setPmTime(settings.pmTime);
       setAmDays(settings.amDays);
       setPmDays(settings.pmDays);
-    }).catch(() => {});
-  }, []);
+    }).catch(() => { setLoadFailed(true); return false; }).finally(() => setLoadingReminders(false));
+  }
+  useEffect(() => { loadReminders(); }, []);
 
   const toggleDay = (setter, days, i) =>
     setter(days.includes(i) ? days.filter(d => d !== i) : [...days, i]);
 
   async function enableNotifications() {
-    if (Platform.OS === 'web') {
-      Alert.alert('Mobile only', 'Ritual reminders are available in the iOS and Android apps.');
+    setNotificationError(null);
+    // Capacitor also renders React Native Web: ask the native bridge, not Platform.OS.
+    if (!supportsNotifications()) {
+      setNotificationError({ title: t('notifications:mobileOnlyTitle'), body: t('notifications:mobileOnlyBody') });
       return false;
     }
-    const allowed = await requestNotificationPermission().catch(() => false);
+    let allowed;
+    try { allowed = await requestNotificationPermission(); }
+    catch { setNotificationError({ title: t('notifications:unavailableTitle'), body: t('notifications:unavailableBody') }); return false; }
     setGranted(allowed);
-    if (!allowed) Alert.alert('Notifications are off', 'Enable notifications for Get Pretty in your device Settings.');
+    if (!allowed) setNotificationError({ title: t('notifications:permissionTitle'), body: t('notifications:permissionBody') });
     return allowed;
   }
 
@@ -72,12 +86,15 @@ export default function SettingsScreen({ navigation }) {
 
   async function save() {
     setSaving(true);
+    setSaved(false);
+    setNotificationError(null);
     try {
-      await saveReminderSchedule({ amOn, pmOn, amTime, pmTime, amDays, pmDays });
+      await saveReminderSchedule({ amOn, pmOn, amTime, pmTime, amDays, pmDays }, notificationPrefs || {});
       setSaved(true);
       setTimeout(() => setSaved(false), 2500);
     } catch (err) {
-      Alert.alert('Could not save reminders', err.message);
+      setNotificationError({ title: t('notifications:saveFailedTitle'), body: t(err?.code === 'invalid_preferences'
+        ? 'notifications:invalidSettings' : 'notifications:saveFailedBody') });
     } finally {
       setSaving(false);
     }
@@ -118,13 +135,17 @@ export default function SettingsScreen({ navigation }) {
 
         {/* Reminders */}
         <Text style={s.section}>{t('settings:remindersTitle')}</Text>
+        <NotificationNotice message={!granted ? notificationError : null} />
+        {loadFailed && <Pressable onPress={loadReminders} accessibilityRole="button">
+          <Text style={s.reassessDesc}>{t('notifications:loadFailed')}</Text>
+        </Pressable>}
 
         {!granted ? (
-          <Pressable style={s.enableCard} onPress={enableNotifications}>
+          <Pressable style={s.enableCard} onPress={enableNotifications} disabled={loadingReminders}>
             <Text style={s.enableText}>{t('settings:enableText')}</Text>
             <Text style={[s.enableAction, { color: era?.color || C.accent }]}>{t('settings:enableAction')}</Text>
           </Pressable>
-        ) : (
+        ) : !loadFailed && (
           <>
             <TimeRow
               label={t('settings:morning')} icon="☀️"
@@ -140,10 +161,12 @@ export default function SettingsScreen({ navigation }) {
               onNudge={dir => setPmTime(t => nudgeTime(t, dir))}
               onDayToggle={i => toggleDay(setPmDays, pmDays, i)}
             />
+            <NotificationControls prefs={notificationPrefs} onChange={setNotificationPrefs} />
+            <NotificationNotice message={notificationError} />
             <Pressable
               style={[s.saveBtn, saved && s.saveBtnDone]}
               onPress={save}
-              disabled={saving}
+              disabled={saving || loadingReminders}
             >
               {saving
                 ? <ActivityIndicator color="#FAF8F5" />
@@ -163,6 +186,9 @@ export default function SettingsScreen({ navigation }) {
 
         <Pressable style={s.logoutBtn} onPress={handleLogout}>
           <Text style={s.logoutBtnText}>{t('settings:logout')}</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" style={s.logoutBtn} onPress={() => navigation.navigate('DeleteAccount')}>
+          <Text style={[s.logoutBtnText, s.deleteBtnText]}>{t('settings:deletion.open')}</Text>
         </Pressable>
 
         <View style={s.footer}>
@@ -251,6 +277,7 @@ const s = StyleSheet.create({
   retakeBtnText:{ fontFamily: 'DMSans_400Regular', fontSize: 14, color: '#6B5E57' },
   logoutBtn:    { marginTop: 28, borderWidth: 1.5, borderColor: '#E8DDD8', borderRadius: 13, paddingVertical: 14, alignItems: 'center' },
   logoutBtnText:{ fontFamily: 'DMSans_400Regular', fontSize: 14, color: C.muted },
+  deleteBtnText:{ color: '#A33939' },
   footer:    { marginTop: 40, alignItems: 'center' },
   footerLogo:{ fontFamily: 'CormorantGaramond_500Medium', fontSize: 17, color: '#D4CBC4', letterSpacing: 2 },
   footerSub: { fontFamily: 'DMSans_400Regular', fontSize: 11, color: '#D4CBC4', fontStyle: 'italic', marginTop: 4 },

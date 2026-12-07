@@ -6,6 +6,7 @@ const User = require('../models/User');
 const requireAuth = require('../middleware/auth');
 const { sanitizeQuizAnswers, sanitizeValue } = require('../services/sanitizeQuizAnswers');
 const { notifyClinic } = require('../services/clinicNotify');
+const { readingEvent } = require('../services/notifications/events');
 const { saveAnalysis } = require('../services/saveAnalysis');
 const { sanitizeSrProducts, sanitizeShelfAnalysis } = require('../services/analysisFields');
 const { scanView } = require('../services/skinScan/scanView');
@@ -136,7 +137,12 @@ router.post('/', requireAuth, async (req, res) => {
     // used to slip straight past it and email the clinic twice.
     // Assumption: fires for every quiz completion, since the clinic is currently the only
     // acquisition channel. When a second channel exists, gate on referralSource === 'lu_clinic'.
-    if (created) notifyClinic(doc).catch(err => console.error('Clinic notification failed:', err));
+    if (created) {
+      notifyClinic(doc).catch(err => console.error('Clinic notification failed:', err));
+      // This is the persisted reading the app can actually open, not an earlier
+      // raw photo-scan stage that may not have a signed-in owner yet.
+      readingEvent(doc).catch(() => {});
+    }
   } catch {
     res.status(500).json({ error: 'Unable to save analysis' });
   }

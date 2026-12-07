@@ -9,6 +9,7 @@ import { C, QUESTIONS, SKIN_TONES } from '../constants';
 import { monthNames } from '../lib/formatting';
 import { useApp } from '../context/AppContext';
 import { initAndStartScan, scanQuizAnswers } from '../lib/skinScan';
+import { prepareQuizPhoto } from '../lib/downscaleImage';
 import LocationQuestion from '../components/LocationQuestion';
 
 const START_IDX = QUESTIONS.findIndex(q => q.id === 'name');
@@ -23,6 +24,12 @@ const PHOTO_ANGLES = [
   { key: 'closeup' },
   { key: 'neck' },
 ];
+
+// How many shelf photos the shelf question accepts. It must match the analysis server, which
+// rejects a request with more than 5 shelf photos (decodeAnalysisImages in
+// server/routes/ai.js). The quiz used to offer 9 slots, so a 6th photo made the whole
+// analysis fail and the user got the generic fallback plan.
+const MAX_SHELF_PHOTOS = 5;
 
 // Skip forward over any question whose showIf(answers) is false (hormones, top_concern, event_date).
 function advance(fromIdx, answers) {
@@ -180,6 +187,9 @@ export default function QuizScreen({ navigation, route }) {
   }));
   const [sel, setSel]     = useState(null);
   const [multi, setMulti] = useState([]);
+  const [preparingPhoto, setPreparingPhoto] = useState(null);
+  const [photoError, setPhotoError] = useState(null);
+  const photoBusyRef = useRef(false);
   const fadeAnim          = useRef(new Animated.Value(1)).current;
   const scanPromiseRef    = useRef(null);
   const q                 = QUESTIONS[idx];
@@ -214,8 +224,8 @@ export default function QuizScreen({ navigation, route }) {
   // Hidden file input refs — all created unconditionally (no hooks in loops)
   const photoInputRefs   = { front: useRef(null), left: useRef(null), right: useRef(null), closeup: useRef(null), neck: useRef(null) };
   const photoCaptureRefs = { front: useRef(null), left: useRef(null), right: useRef(null), closeup: useRef(null), neck: useRef(null) };
-  const shelfInputRefs   = Array.from({ length: 9 }, () => useRef(null));
-  const shelfCaptureRefs = Array.from({ length: 9 }, () => useRef(null));
+  const shelfInputRefs   = Array.from({ length: MAX_SHELF_PHOTOS }, () => useRef(null));
+  const shelfCaptureRefs = Array.from({ length: MAX_SHELF_PHOTOS }, () => useRef(null));
 
   useEffect(() => {
     if (q.type === 'multi') setMulti(answers[q.id] || []);
@@ -232,6 +242,7 @@ export default function QuizScreen({ navigation, route }) {
   }
 
   async function next() {
+    if (photoBusyRef.current) return;
     let a = { ...answers };
     if (q.type === 'multi') a[q.id] = multi;
     else if ((q.type === 'single' && !q.cardStyle) || q.type === 'tone' || q.type === 'event') a[q.id] = sel;
@@ -319,25 +330,49 @@ export default function QuizScreen({ navigation, route }) {
   function pickPhoto(key) { photoInputRefs[key].current.click(); }
   function takePhoto(key) { photoCaptureRefs[key].current.click(); }
 
-  function onFileChange(key, e) {
+  async function onFileChange(key, e) {
     const file = e.target.files[0];
     if (!file) return;
     e.target.value = ''; // allow re-selecting same file
-    const reader = new FileReader();
-    reader.onload = ev => setAns(a => ({ ...a, [key]: ev.target.result }));
-    reader.readAsDataURL(file);
+    // Serialize camera processing so a phone only decodes one full-size image at a time.
+    if (photoBusyRef.current) return;
+    photoBusyRef.current = true;
+    setPreparingPhoto(key);
+    setPhotoError(null);
+    try {
+      const { original, jpeg } = await prepareQuizPhoto(file);
+      setAns(a => {
+        const prepared = a.analysisPhotos || {};
+        if (key !== 'shelf_photos') {
+          return { ...a, [key]: original, analysisPhotos: { ...prepared, [key]: jpeg } };
+        }
+        const shelf = a.shelf_photos || [];
+        if (shelf.length >= MAX_SHELF_PHOTOS) return a;
+        // Original and compressed shelf copies share an index, including after a removal.
+        return {
+          ...a,
+          shelf_photos: [...shelf, original],
+          analysisPhotos: { ...prepared, shelf_photos: [...(prepared.shelf_photos || []), jpeg] },
+        };
+      });
+    } catch {
+      setPhotoError(key);
+    } finally {
+      photoBusyRef.current = false;
+      setPreparingPhoto(null);
+    }
   }
 
-  function onShelfFileChange(e) {
-    const file = e.target.files[0];
-    if (!file) return;
-    e.target.value = '';
-    const reader = new FileReader();
-    reader.onload = ev => setAns(a => ({
+  function removeFacePhoto(key) {
+    setAns(a => ({ ...a, [key]: null, analysisPhotos: { ...a.analysisPhotos, [key]: null } }));
+  }
+
+  function removeShelfPhoto(index) {
+    setAns(a => ({
       ...a,
-      shelf_photos: [...(a.shelf_photos || []), ev.target.result],
+      shelf_photos: a.shelf_photos.filter((_, i) => i !== index),
+      analysisPhotos: { ...a.analysisPhotos, shelf_photos: a.analysisPhotos.shelf_photos.filter((_, i) => i !== index) },
     }));
-    reader.readAsDataURL(file);
   }
 
   // ── Greeting & Chapter interstitial: full-screen auto-advancing moments, no header/progress ──
@@ -632,27 +667,30 @@ export default function QuizScreen({ navigation, route }) {
                   <View style={s.photoCardInner}>
                     <View style={[s.photoIcon, done && s.photoIconDone]}>
                       {done
-                        ? <Image source={{ uri: answers[p.key] }} style={{ width: 36, height: 36, borderRadius: 6 }} resizeMode="cover" />
+                        ? <Image source={{ uri: answers.analysisPhotos[p.key] }} style={{ width: 36, height: 36, borderRadius: 6 }} resizeMode="cover" />
                         : <Text style={{ fontSize: 15, color: C.muted }}>🤳</Text>
                       }
                     </View>
                     <View style={{ flex: 1 }}>
                       <Text style={[s.photoLabel, done && { color: '#7A9E6E' }]}>{t(`quiz:photoAngles.${p.key}.label`)}</Text>
-                      <Text style={s.photoHint}>{done ? t('quiz:ui.photoAdded') : t(`quiz:photoAngles.${p.key}.hint`)}</Text>
+                      <Text style={s.photoHint}>
+                        {preparingPhoto === p.key ? t('quiz:ui.preparingPhoto') : done ? t('quiz:ui.photoAdded') : t(`quiz:photoAngles.${p.key}.hint`)}
+                      </Text>
+                      {photoError === p.key && <Text role="alert" style={s.photoError}>{t('quiz:ui.photoPreparationError')}</Text>}
                     </View>
                   </View>
                   {!done ? (
                     <View style={s.photoActions}>
-                      <Pressable style={s.photoBtn} onPress={() => takePhoto(p.key)}>
+                      <Pressable style={s.photoBtn} disabled={!!preparingPhoto} onPress={() => takePhoto(p.key)}>
                         <Text style={s.photoBtnText}>{t('quiz:ui.takePhoto')}</Text>
                       </Pressable>
                       <View style={s.photoDivider} />
-                      <Pressable style={s.photoBtn} onPress={() => pickPhoto(p.key)}>
+                      <Pressable style={s.photoBtn} disabled={!!preparingPhoto} onPress={() => pickPhoto(p.key)}>
                         <Text style={s.photoBtnText}>{t('quiz:ui.upload')}</Text>
                       </Pressable>
                     </View>
                   ) : (
-                    <Pressable onPress={() => setAns(a => { const n = { ...a }; delete n[p.key]; return n; })}>
+                    <Pressable disabled={!!preparingPhoto} onPress={() => removeFacePhoto(p.key)}>
                       <Text style={s.retake}>{t('quiz:ui.removeRetake')}</Text>
                     </Pressable>
                   )}
@@ -661,6 +699,7 @@ export default function QuizScreen({ navigation, route }) {
             })}
             <Btn
               onPress={next}
+              disabled={!!preparingPhoto}
               accent
               label={PHOTO_ANGLES.some(p => answers[p.key]) ? t('quiz:ui.continue') : t('quiz:ui.skipForNow')}
             />
@@ -673,16 +712,17 @@ export default function QuizScreen({ navigation, route }) {
         {q.type === 'shelf' && (
           <>
             <View style={s.shelfGrid}>
-              {Array.from({ length: 9 }).map((_, i) => {
+              {Array.from({ length: MAX_SHELF_PHOTOS }).map((_, i) => {
                 const shelf = answers.shelf_photos || [];
                 const filled = i < shelf.length;
-                const isNext = i === shelf.length && shelf.length < 9;
+                const isNext = i === shelf.length && shelf.length < MAX_SHELF_PHOTOS;
                 if (filled) return (
                   <View key={i} style={[s.shelfSlot, s.shelfSlotFilled]}>
-                    <Image source={{ uri: shelf[i] }} style={{ width: '100%', height: '100%', borderRadius: 10 }} resizeMode="cover" />
+                    <Image source={{ uri: answers.analysisPhotos.shelf_photos[i] }} style={{ width: '100%', height: '100%', borderRadius: 10 }} resizeMode="cover" />
                     <Pressable
                       style={s.shelfRemove}
-                      onPress={() => setAns(a => ({ ...a, shelf_photos: (a.shelf_photos || []).filter((_, j) => j !== i) }))}
+                      disabled={!!preparingPhoto}
+                      onPress={() => removeShelfPhoto(i)}
                     >
                       <View style={s.shelfRemoveBadge}>
                         <Text style={{ fontSize: 11, color: '#FFF', lineHeight: 16 }}>✕</Text>
@@ -692,10 +732,10 @@ export default function QuizScreen({ navigation, route }) {
                 );
                 if (isNext) return (
                   <View key={i} style={s.shelfSlotNext}>
-                    <Pressable style={s.shelfAdd} onPress={() => shelfCaptureRefs[i].current.click()}>
+                    <Pressable style={s.shelfAdd} disabled={!!preparingPhoto} onPress={() => shelfCaptureRefs[i].current.click()}>
                       <Text style={s.shelfAddText}>📷</Text>
                     </Pressable>
-                    <Pressable style={s.shelfAdd} onPress={() => shelfInputRefs[i].current.click()}>
+                    <Pressable style={s.shelfAdd} disabled={!!preparingPhoto} onPress={() => shelfInputRefs[i].current.click()}>
                       <Text style={s.shelfAddText}>🖼</Text>
                     </Pressable>
                   </View>
@@ -703,7 +743,9 @@ export default function QuizScreen({ navigation, route }) {
                 return <View key={i} style={s.shelfSlotEmpty} />;
               })}
             </View>
-            <Btn onPress={next} accent label={(answers.shelf_photos || []).length > 0 ? t('quiz:ui.continue') : t('quiz:ui.skipForNow')} />
+            {preparingPhoto === 'shelf_photos' && <Text style={s.photoHint}>{t('quiz:ui.preparingPhoto')}</Text>}
+            {photoError === 'shelf_photos' && <Text role="alert" style={s.photoError}>{t('quiz:ui.photoPreparationError')}</Text>}
+            <Btn onPress={next} disabled={!!preparingPhoto} accent label={(answers.shelf_photos || []).length > 0 ? t('quiz:ui.continue') : t('quiz:ui.skipForNow')} />
           </>
         )}
 
@@ -801,8 +843,8 @@ export default function QuizScreen({ navigation, route }) {
       ))}
       {shelfInputRefs.map((ref, i) => (
         <React.Fragment key={`shelf-${i}`}>
-          <input type="file" accept="image/*" ref={ref} style={{ display: 'none' }} onChange={onShelfFileChange} />
-          <input type="file" accept="image/*" capture="environment" ref={shelfCaptureRefs[i]} style={{ display: 'none' }} onChange={onShelfFileChange} />
+          <input type="file" accept="image/*" ref={ref} style={{ display: 'none' }} onChange={e => onFileChange('shelf_photos', e)} />
+          <input type="file" accept="image/*" capture="environment" ref={shelfCaptureRefs[i]} style={{ display: 'none' }} onChange={e => onFileChange('shelf_photos', e)} />
         </React.Fragment>
       ))}
     </SafeAreaView>
@@ -877,6 +919,7 @@ const s = StyleSheet.create({
   photoIconDone:  { backgroundColor: '#7A9E6E25', borderColor: '#7A9E6E', borderStyle: 'solid' },
   photoLabel:     { fontFamily: 'DMSans_500Medium', fontSize: 14, color: C.text, marginBottom: 1 },
   photoHint:      { fontFamily: 'DMSans_400Regular', fontSize: 11, color: C.muted },
+  photoError:     { fontFamily: 'DMSans_400Regular', fontSize: 12, color: '#9B3B35', marginTop: 4 },
   photoActions:   { flexDirection: 'row', borderTopWidth: 1, borderTopColor: C.border },
   photoBtn:       { flex: 1, padding: 10, alignItems: 'center' },
   photoBtnText:   { fontFamily: 'DMSans_500Medium', fontSize: 12, color: C.accent },

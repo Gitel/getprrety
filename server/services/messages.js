@@ -2,6 +2,7 @@
 // by routes/messages.js (the app) and routes/admin.js (the dashboard).
 const mongoose = require('mongoose');
 const Message = require('../models/Message');
+const { messageEvent } = require('./notifications/events');
 const User = require('../models/User');
 const { consumeRateLimit } = require('./rateLimit');
 
@@ -78,7 +79,9 @@ async function sendAdminMessage({ userId, adminEmail, body: rawBody }, deps = {}
   if (!mongoose.isValidObjectId(userId) || !(await userModel.exists({ _id: userId }))) {
     return { ok: false, code: 'user_gone' };
   }
-  await model.create({ userId, from: 'admin', adminEmail, body: cleaned.body });
+  const saved = await model.create({ userId, from: 'admin', adminEmail, body: cleaned.body });
+  // The message is already saved. Push delivery cannot change its success result.
+  try { await (deps.notify || messageEvent)(saved); } catch { /* notification is best-effort */ }
   return { ok: true };
 }
 

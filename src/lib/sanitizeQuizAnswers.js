@@ -7,6 +7,7 @@ export function sanitizeQuizAnswers(answers = {}) {
   clean.skinPhotoCount = ['front', 'left', 'right', 'closeup', 'neck'].filter(key => Boolean(answers[key])).length;
   clean.shelfPhotoCount = Array.isArray(answers.shelf_photos) ? answers.shelf_photos.length : 0;
   PHOTO_KEYS.forEach(key => delete clean[key]);
+  delete clean.analysisPhotos;
   delete clean.skinScanToken;
   return clean;
 }

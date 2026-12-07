@@ -48,6 +48,89 @@ test.describe('signed out (anonymous quiz-first path)', () => {
     await expect(backButton(page, t)).toHaveCount(0);
   });
 
+  // Regression: the shelf question offered 9 slots, but the analysis server rejects more than
+  // 5 shelf photos, so a 6th photo always ended in the fallback plan. The quiz must stop at 5,
+  // and all 5 must reach the analysis request.
+  test('replaces an unreadable photo and sends bounded JPEGs with all 5 shelf photos', async ({ page, mock, t }) => {
+    // Smallest valid PNG (1x1 px). The app decodes it, so it must be a real image.
+    const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+    // The "upload from gallery" button of the next free shelf slot (only that slot has one).
+    const uploadButton = () => text(page, '🖼');
+    // The remove badge shown on each filled shelf slot.
+    const removeBadges = () => text(page, '✕');
+
+    const photoError = () => page.getByRole('alert').filter({ hasText: t('quiz:ui.photoPreparationError') });
+    await openQuizIntro(page, t);
+    const original = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 2400;
+      canvas.height = 1800;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#B17F69';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL('image/png').split(',')[1];
+    });
+    await walkQuizToLoading(page, t, {
+      atPhotos: async () => {
+        const upload = text(page, t('quiz:ui.upload')).first();
+        const choose = async file => {
+          const chooser = page.waitForEvent('filechooser');
+          await upload.click();
+          await (await chooser).setFiles(file);
+        };
+        await choose({ name: 'broken.heic', mimeType: 'image/heic', buffer: Buffer.from('not an image') });
+        await expect(photoError()).toBeVisible();
+        await expect(text(page, t('quiz:ui.photoAdded'))).toHaveCount(0);
+        await choose({ name: 'front.png', mimeType: 'image/png', buffer: Buffer.from(original, 'base64') });
+        await expect(text(page, t('quiz:ui.photoAdded'))).toBeVisible();
+        await expect(photoError()).toHaveCount(0);
+        await text(page, t('quiz:ui.continue')).click();
+      },
+      atShelf: async () => {
+        const removedPhoto = page.waitForEvent('filechooser');
+        await uploadButton().click();
+        await (await removedPhoto).setFiles({ name: 'remove-this.png', mimeType: 'image/png', buffer: Buffer.from(original, 'base64') });
+        await expect(removeBadges()).toHaveCount(1);
+        await removeBadges().first().click();
+        await expect(removeBadges()).toHaveCount(0);
+        for (let i = 0; i < 5; i++) {
+          // The button clicks a hidden <input type="file">; Playwright answers its file chooser.
+          const chooser = page.waitForEvent('filechooser');
+          await uploadButton().click();
+          await (await chooser).setFiles({ name: `shelf-${i}.png`, mimeType: 'image/png', buffer: PNG });
+          await expect(removeBadges()).toHaveCount(i + 1);
+        }
+        // Five photos fill every slot: there is no 6th slot to add to.
+        await expect(uploadButton()).toHaveCount(0);
+        await text(page, t('quiz:ui.continue')).click();
+      },
+    });
+
+    // The skin scan still gets the original, while analysis gets a compressed JPEG copy.
+    const scan = mock.lastCall('POST', '/api/skin-scan/init').body;
+    expect(scan.photos[0]).toMatchObject({ angle: 'front', contentType: 'image/png', base64: original });
+    await expect.poll(() => mock.callsTo('POST', '/api/ai/analyze-skin').length).toBe(1);
+    const { images, quizAnswers } = mock.lastCall('POST', '/api/ai/analyze-skin').body;
+    const shelf = images.filter(image => image.angle === 'shelf');
+    expect(shelf).toHaveLength(5);
+    // The removed large shelf photo must not linger in the compressed copies.
+    for (const { base64 } of shelf) expect(Buffer.from(base64, 'base64').length).toBeLessThan(4096);
+    expect(images).toHaveLength(6);
+    expect(quizAnswers).not.toHaveProperty('analysisPhotos');
+    for (const { mediaType, base64 } of images) {
+      expect(mediaType).toBe('image/jpeg');
+      expect(Buffer.from(base64, 'base64').length).toBeLessThanOrEqual(600 * 1024);
+    }
+    const front = images.find(image => image.angle === 'front');
+    const dimensions = await page.evaluate(async base64 => {
+      const image = new Image();
+      image.src = `data:image/jpeg;base64,${base64}`;
+      await image.decode();
+      return [image.naturalWidth, image.naturalHeight];
+    }, front.base64);
+    expect(dimensions).toEqual([1600, 1200]);
+  });
+
   test('full quiz -> Loading -> Profile with fallback banner -> SignUp (Back returns to Profile) -> account created -> onboarding', async ({ page, mock, t }) => {
     await openQuizIntro(page, t);
     await walkQuizToLoading(page, t);

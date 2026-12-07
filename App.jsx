@@ -1,12 +1,15 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { View, Text } from 'react-native';
+import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { Capacitor } from '@capacitor/core';
 import { App as CapacitorApp } from '@capacitor/app';
 import { useTranslation } from 'react-i18next';
 import i18nInstance from './src/lib/i18n';
 import { dirFor } from './src/lib/language';
-import { AppProvider } from './src/context/AppContext';
+import { AppProvider, useApp } from './src/context/AppContext';
+import { push } from './src/lib/push';
+import { notificationTarget } from './src/lib/pushRoutes';
+import { C } from './src/constants';
 import WelcomeScreen from './src/screens/WelcomeScreen';
 import SplashScreen from './src/screens/SplashScreen';
 import QuizScreen from './src/screens/QuizScreen';
@@ -22,6 +25,7 @@ import QuizIntroScreen from './src/screens/QuizIntroScreen';
 import ShelfPhotosScreen from './src/screens/ShelfPhotosScreen';
 import HomeScreen from './src/screens/HomeScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
+import DeleteAccountScreen from './src/screens/DeleteAccountScreen';
 import ProductCameraScreen from './src/screens/ProductCameraScreen';
 import MessagesScreen from './src/screens/MessagesScreen';
 import BookingScreen from './src/screens/BookingScreen';
@@ -46,6 +50,7 @@ const screens = {
   Notifications: NotificationSetupScreen,
   Home: HomeScreen,
   Settings: SettingsScreen,
+  DeleteAccount: DeleteAccountScreen,
   ProductCamera: ProductCameraScreen,
   Messages: MessagesScreen, // two-way chat with the clinic (opened from Home)
   Booking: BookingScreen, // book a consultation (opened from the side menu)
@@ -75,9 +80,60 @@ class ErrorBoundary extends React.Component {
 // Capacitor renders a web app. This stack preserves the screen contract used by
 // the existing UI without relying on React Native navigation modules.
 function AppNavigator() {
-  const [stack, setStack] = useState([{ name: 'Splash', params: {} }]);
+  const { t } = useTranslation();
+  const { user, authReady, refreshFromNotification } = useApp();
+  const [notification, setNotification] = useState(null);
+  const [pushBanner, setPushBanner] = useState(null);
+  const pushContext = useRef(null);
+  pushContext.current = { user, refreshFromNotification };
+  // This public path is also the Play Console deletion URL. It bypasses quiz/assessment
+  // routing so people can sign in and delete an account without the installed app.
+  const [stack, setStack] = useState(() => [{
+    name: globalThis.location?.pathname.replace(/\/$/, '') === '/account-deletion' ? 'DeleteAccount' : 'Splash',
+    params: {},
+  }]);
   const current = stack[stack.length - 1];
   const Screen = screens[current.name] || SplashScreen;
+  useEffect(() => push.listen((kind, data) => {
+    if (kind === 'action') setNotification(data);
+    else {
+      const context = pushContext.current;
+      const userId = context.user?.id || context.user?._id;
+      push.owns(data, userId).then(owned => {
+        if (owned) {
+          context.refreshFromNotification();
+          // Android does not display a foreground FCM notification itself. Show
+          // a small in-app banner instead of scheduling a second local alert.
+          if (Capacitor.getPlatform() === 'android' && notificationTarget(data)) setPushBanner(data);
+        }
+      }).catch(() => {});
+    }
+  }), []);
+  useEffect(() => {
+    if (!pushBanner) return undefined;
+    const timer = setTimeout(() => setPushBanner(null), 10000);
+    return () => clearTimeout(timer);
+  }, [pushBanner]);
+
+  useEffect(() => {
+    if (!notification || !authReady || ['Splash', 'Loading'].includes(current.name)) return undefined;
+    let cancelled = false;
+    const userId = user?.id || user?._id;
+    (async () => {
+      try {
+        const target = notificationTarget(notification);
+        if (target && await push.owns(notification, userId) && !cancelled) {
+          refreshFromNotification();
+          // A cold-start tap still gets a useful Back destination.
+          setStack(target.name === 'Home' ? [target] : [{ name: 'Home', params: {} }, target]);
+        }
+      } catch { /* native storage/permission failure must never break navigation */ }
+      finally {
+        if (!cancelled) setNotification(null);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [notification, authReady, user?.id, user?._id, current.name]);
 
   // Whether the side menu is open. The menu itself lives here (not in each screen) so that
   // one instance serves Home, Messages, Settings and Profile.
@@ -144,9 +200,27 @@ function AppNavigator() {
         <Screen navigation={navigation} route={{ key: routeKey, name: current.name, params: current.params }} />
       </SwipeBack>
       <SideMenu visible={menuOpen} onClose={closeMenu} navigation={navigation} currentScreen={current.name} />
+      {pushBanner && String(user?.id || user?._id) === String(pushBanner.userId) && (
+        <View style={bannerStyles.card} accessibilityRole="alert">
+          <Pressable accessibilityRole="button" style={bannerStyles.open} onPress={() => {
+            setNotification(pushBanner); setPushBanner(null);
+          }}><Text style={bannerStyles.text}>{t('notifications:newNotification')}</Text>
+            <Text style={bannerStyles.link}>{t('notifications:openNotification')}</Text></Pressable>
+          <Pressable accessibilityRole="button" accessibilityLabel={t('notifications:dismissNotification')}
+            onPress={() => setPushBanner(null)}><Text style={bannerStyles.text}>x</Text></Pressable>
+        </View>
+      )}
     </>
   );
 }
+
+const bannerStyles = StyleSheet.create({
+  card: { position: 'absolute', top: 24, start: 16, end: 16, zIndex: 100, backgroundColor: C.card,
+    borderColor: C.border, borderWidth: 1, borderRadius: 12, padding: 16, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  open: { flex: 1 },
+  text: { fontFamily: 'DMSans_500Medium', fontSize: 14, color: C.text },
+  link: { fontFamily: 'DMSans_400Regular', fontSize: 12, color: C.accent, marginTop: 4 },
+});
 
 // Sets the reading direction for everything inside it. react-native-web flips the logical style
 // props (marginStart, paddingEnd, start...) from the nearest `dir`, so Hebrew mirrors the layout.

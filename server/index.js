@@ -34,6 +34,9 @@ const adminRoutes    = require('./routes/admin');
 const skinScanPoller = require('./jobs/skinScanPoller');
 const { mailConfigError } = require('./services/clinicNotify');
 const { startAnalysisDeadline } = require('./services/anthropic/analysisDeadline');
+const notificationRoutes = require('./routes/notifications');
+const { sweep: sweepNotifications } = require('./services/notifications/dispatcher');
+const { configuration: pushConfiguration } = require('./services/notifications/sender');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -44,7 +47,9 @@ app.use(helmet());
 app.use(cookieParser());
 const configuredOrigins = (process.env.CORS_ORIGINS || '').split(',').map(value => value.trim()).filter(Boolean);
 const developmentOrigins = ['http://localhost:19006', 'http://localhost:8081', 'http://localhost:5173'];
-const allowedOrigins = process.env.NODE_ENV === 'production' ? configuredOrigins : [...configuredOrigins, ...developmentOrigins];
+// Allow the bundled iOS app's exact WebView origin even on older server configurations.
+const allowedOrigins = ['capacitor://localhost', ...configuredOrigins];
+if (process.env.NODE_ENV !== 'production') allowedOrigins.push(...developmentOrigins);
 app.use(cors({
   origin(origin, callback) {
     if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
@@ -82,6 +87,7 @@ app.use('/api/cities',    cityRoutes);
 app.use('/api/messages',  messageRoutes); // in-app messages with the clinic
 app.use('/api/bookings',  bookingRoutes); // in-app consultation booking
 app.use('/api/routine-progress', routineProgressRoutes); // Home step ticks, per user per day
+app.use('/api/notifications', notificationRoutes);
 
 // Server-rendered clinic admin dashboard (Google sign-in + email allow-list)
 app.use('/admin',         adminRoutes);
@@ -97,6 +103,7 @@ app.use((err, req, res, next) => {
 });
 
 const PORT = process.env.PORT || 3001;
+console.log(pushConfiguration().description); // Names/status only, never credentials.
 
 // Say at boot whether clinic notification email is switched on. POSTMARK_* live only in
 // the droplet's server/.env, which no deploy step writes or verifies, so the feature can
@@ -138,6 +145,10 @@ mongoose
       } catch (err) {
         console.error(`Booking sweep error: calendar sync (${err && err.name})`);
       }
+    }, 60000).unref();
+    // Separate from booking/calendar work: a provider outage cannot block either.
+    setInterval(() => {
+      sweepNotifications().catch(() => console.error('Notification sweep failed'));
     }, 60000).unref();
     // Every 5 minutes: find the appointment time of consultations bought directly in Shopify
     // (the customer picks it on the clinic's Google appointment page). Read-only on the calendar.

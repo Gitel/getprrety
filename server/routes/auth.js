@@ -8,6 +8,7 @@ const { allowAuthAttempt, releaseAuthAttempt } = require('../services/authRateLi
 const { isDuplicateEmail } = require('../services/duplicateKey');
 const { consentError } = require('../services/consent');
 const loginLinks = require('../services/loginLinks');
+const { deleteUserAndData } = require('../services/deleteUser');
 
 // Every error body carries the English `error` (old app versions read it) plus a
 // machine-readable `code` that the client translates into the user's language.
@@ -200,6 +201,28 @@ router.get('/me', requireAuth, async (req, res) => {
     res.json({ user });
   } catch (err) {
     res.status(500).json({ error: 'Unable to load account', code: 'account_load_failed' });
+  }
+});
+
+// The target is always the signed-in account. A body id must never select another
+// account; the shared service checks the typed email against the current DB record.
+router.post('/delete-account', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const { confirmEmail, acknowledged } = req.body || {};
+  if (acknowledged !== true || typeof confirmEmail !== 'string' || !confirmEmail.trim())
+    return res.status(400).json({ error: 'Confirm your email and acknowledge permanent deletion', code: 'delete_confirmation_required' });
+  try {
+    const result = await deleteUserAndData(req.user.id, confirmEmail);
+    if (!result.ok) {
+      if (result.code === 'delete_confirm_mismatch')
+        return res.status(400).json({ error: 'The confirmation email does not match your account', code: result.code });
+      return res.status(404).json({ error: 'User not found', code: 'user_not_found' });
+    }
+    res.json({ deleted: true });
+  } catch (err) {
+    // Messages can contain private data. Log only the error class.
+    console.error(`Account self-deletion failed (${err && err.name})`);
+    res.status(500).json({ error: 'Unable to delete account. Please retry.', code: 'account_delete_failed' });
   }
 });
 

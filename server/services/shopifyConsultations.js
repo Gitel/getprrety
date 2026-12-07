@@ -4,6 +4,7 @@
 // Like services/bookingPayments.js, every function takes `deps` as its LAST argument so tests can
 // pass fakes (model, calendar, clock). Logs carry order ids and codes only - never emails.
 const ShopifyConsultationOrder = require('../models/ShopifyConsultationOrder');
+const { directAppointmentEvent } = require('./notifications/events');
 const realCalendar = require('./calendar');
 const slots = require('./slots'); // clinic-local date/time helpers (pure, no I/O)
 
@@ -100,8 +101,16 @@ async function matchAppointments(deps) {
         : [];
       const taken = new Set(others.map(x => x.appointment.eventId));
       const ev = events.find(e => !taken.has(e.eventId)) || null;
-      const appointment = ev ? { eventId: ev.eventId, startsAt: ev.startsAt, endsAt: ev.endsAt, matchedAt: now } : null;
+      const previous = o.appointment;
+      const changed = Boolean(previous) !== Boolean(ev) || ev && previous
+        && (previous.eventId !== ev.eventId || +new Date(previous.startsAt) !== +new Date(ev.startsAt));
+      const appointment = ev ? { eventId: ev.eventId, startsAt: ev.startsAt, endsAt: ev.endsAt, matchedAt: now,
+        scheduledAt: !changed && previous ? previous.scheduledAt || previous.matchedAt || now : now } : null;
       await d.Order.updateOne({ orderId: o.orderId }, { $set: { appointment, lastCheckedAt: now } });
+      if (changed) {
+        try { await (d.notify || directAppointmentEvent)({ ...o, appointment: previous }, appointment); }
+        catch { /* calendar matching must succeed even when push is unavailable */ }
+      }
       if (ev) matched += 1;
     } catch (err) {
       failed += 1;

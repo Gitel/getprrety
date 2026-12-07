@@ -16,6 +16,9 @@ const appointmentSchema = new mongoose.Schema({
   startsAt:  { type: Date, required: true },
   endsAt:    { type: Date, required: true },
   matchedAt: { type: Date, required: true },   // when the sweep last confirmed this event
+  // First observation of this time, preserved across sweeps so reminder eligibility
+  // does not change merely because the calendar was checked again.
+  scheduledAt: { type: Date, default: null },
 }, { _id: false });
 
 const shopifyConsultationOrderSchema = new mongoose.Schema({
