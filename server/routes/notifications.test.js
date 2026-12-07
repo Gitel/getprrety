@@ -1,5 +1,9 @@
 const express = require('express');
 const jwt = require('jsonwebtoken');
+
+// Keep real JWT verification while simulating an existing account without MongoDB.
+jest.mock('../models/User', () => ({ exists: jest.fn().mockResolvedValue({ _id: 'user-from-jwt' }) }));
+
 const { createRouter } = require('./notifications');
 const requireAuth = require('../middleware/auth');
 let server;
